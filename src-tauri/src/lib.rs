@@ -388,6 +388,7 @@ pub fn run() {
             create_note,
             get_notes,
             get_note,
+            rename_note,
             update_note,
             move_note_to_category,
             get_note_history,

@@ -38,7 +38,7 @@ export interface EditorPaneProps {
   enableAI: boolean;
   isAiPanelOpen: boolean;
   onToggleAiPanel?: () => void;
-  onSaveNote: (id: string, title: string, content: string, categoryId: string | null) => Promise<void>;
+  onSaveNote: (id: string, title: string, content: string, categoryId: string | null) => Promise<boolean>;
   /** 光标偏移上报：只上报激活标签的，AI 插入文本用它定位 */
   onCursorOffsetChange: (offset: number) => void;
   /** AI 预览「保存到分组」：成功后关闭这个预览标签 */

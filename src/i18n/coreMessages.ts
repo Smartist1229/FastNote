@@ -202,6 +202,7 @@ export const coreMessages: Record<string, string> = {
   "导出失败，请重试": "Export failed. Please try again.",
   "内容已复制到剪贴板": "Content copied to clipboard",
   "保存失败": "Save failed",
+  "重试": "Retry",
   "保存中…": "Saving…",
   "选择一个笔记或创建新笔记": "Select a note or create a new one",
   "回滚到此版本": "Roll back to this version",

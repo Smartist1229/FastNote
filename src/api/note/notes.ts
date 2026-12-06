@@ -42,9 +42,20 @@ export const getNote = async (id: string): Promise<Note> => {
   return await invoke('get_note', { id });
 };
 
-/** 更新标题/正文/分组并刷新 updated_at（update_note）；不传 is_pinned，Rust 侧保持原值 */
-export const updateNote = async (id: string, title: string, content: string, categoryId: string | null): Promise<void> => {
-  return await invoke('update_note', { id, title, content, categoryId });
+/** 更新正文/分组并刷新 updated_at；updateTitle=false 时保留数据库中的最新标题 */
+export const updateNote = async (
+  id: string,
+  title: string,
+  content: string,
+  categoryId: string | null,
+  updateTitle = true,
+): Promise<void> => {
+  return await invoke('update_note', { id, title, content, categoryId, updateTitle });
+};
+
+/** 只更新标题，避免重命名时用列表中的旧正文覆盖编辑器内容 */
+export const renameNote = async (id: string, title: string): Promise<void> => {
+  return await invoke('rename_note', { id, title });
 };
 
 /**

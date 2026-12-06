@@ -13,7 +13,7 @@ export interface UseAiNoteActionsParams {
   selectedNoteRef: RefObject<Note | null>;
   setSelectedNote: Dispatch<SetStateAction<Note | null>>;
   setNotes: Dispatch<SetStateAction<Note[]>>;
-  handleSaveNote: (id: string, title: string, content: string, categoryId: string | null) => Promise<void>;
+  handleSaveNote: (id: string, title: string, content: string, categoryId: string | null) => Promise<boolean>;
   editorCursorOffsetRef: RefObject<number>;
 }
 
@@ -42,7 +42,8 @@ export function useAiNoteActions({
     setSelectedNote(updatedNote);
     selectedNoteRef.current = updatedNote;
     setNotes((prev) => prev.map((note) => (note.id === current.id ? updatedNote : note)));
-    await handleSaveNote(current.id, current.title, nextContent, current.category_id);
+    const saved = await handleSaveNote(current.id, current.title, nextContent, current.category_id);
+    if (!saved) showToast(t("保存失败"), "error");
   };
 
   /** AI「插入」：在编辑器光标处插字并按需补换行，偏移先 clamp 到正文长度防越界 */
@@ -60,14 +61,12 @@ export function useAiNoteActions({
     const nextContent = `${prefix}${separatorBefore}${text}${separatorAfter}${suffix}`;
     await applyAiContentChange(nextContent);
     editorCursorOffsetRef.current = offset + separatorBefore.length + text.length + separatorAfter.length;
-    showToast(t("已插入到笔记"), "success");
   };
 
   /** AI「替换」：整篇覆盖，并把光标移到文末 */
   const handleAiReplaceContent = async (text: string) => {
     await applyAiContentChange(text);
     editorCursorOffsetRef.current = text.length;
-    showToast(t("已替换笔记内容"), "success");
   };
 
   return { handleAiInsertText, handleAiReplaceContent };

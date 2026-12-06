@@ -52,7 +52,7 @@ export interface NoteEditorProps {
   editable?: boolean;
   /** 历史版本预览：传了即进入只读预览并显示顶部提示条 */
   historyPreview?: EditorHistoryPreview;
-  onSave: (id: string, title: string, content: string, categoryId: string | null) => Promise<void>;
+  onSave: (id: string, title: string, content: string, categoryId: string | null) => Promise<boolean>;
   /**
    * 用户真的往正文里写了字（外部回填不算）。
    * 标签域拿它把预览标签就地转成常驻——等到 500ms 防抖保存再转，

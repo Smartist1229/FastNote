@@ -73,13 +73,12 @@ export function useExternalFiles({
   const handleSaveExternalToNote = async (categoryId: string | null, title: string, content: string) => {
     try {
       const note = await notesApi.createNote(title, content, categoryId, defaultNoteAiAccess);
-      // 就地更新列表与计数，不再 emit → 全量读回；成功提示等所有状态落地后再弹
+      // 就地更新列表与计数，避免全量读回
       setNotes((prev) => [...prev, note]);
       setAllNotesCount((count) => count + 1);
       setSelectedCategoryId(categoryId);
       setExpandedDrawer(categoryId === null ? 'uncategorized' : categoryId);
       setSelectedNote(note);
-      showToast(t("已保存为笔记"), "success");
     } catch (error) {
       console.error("Failed to save external file as note:", error);
       showToast(t("保存失败，请重试"), "error");

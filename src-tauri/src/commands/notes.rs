@@ -224,6 +224,22 @@ pub fn move_note_to_category(
     Ok(())
 }
 
+/// 只重命名标题：不回传或重写正文，不产生历史版本，也不使语义索引失效。
+#[tauri::command(async)]
+pub fn rename_note(id: String, title: String, state: State<AppState>) -> Result<(), String> {
+    let conn = state.conn.lock().unwrap();
+    let changed = conn
+        .execute(
+            "UPDATE notes SET title = ?1 WHERE id = ?2 AND COALESCE(is_deleted, 0) = 0",
+            params![title, id],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("笔记不存在或已删除".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn update_note(
     id: String,
@@ -231,9 +247,11 @@ pub fn update_note(
     content: String,
     category_id: Option<String>,
     is_pinned: Option<i64>,
+    update_title: Option<bool>,
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<(), String> {
+    let update_title = update_title.unwrap_or(true);
     // 读设置要在锁住 conn 之前：read_setting_* 内部也会拿同一把锁
     let limit = note_history_limit(&app);
     let interval_secs = note_history_interval_secs(&app);
@@ -281,8 +299,9 @@ pub fn update_note(
     )?;
 
     // 只改了置顶不算内容变化，不必占一条历史
-    let changed =
-        plain_old_title != title || plain_old_content != content || old_category != category_id;
+    let changed = (update_title && plain_old_title != title)
+        || plain_old_content != content
+        || old_category != category_id;
     // 加密笔记的历史行是「整行复制密文」，用密文比较才和它一致：
     // 明文相同但 nonce 不同，拿明文比会每次保存都判定为「不一样」。
     let (snap_title, snap_content) = if old_enc_mode == 0 {
@@ -315,8 +334,9 @@ pub fn update_note(
     )?;
 
     tx.execute(
-        "UPDATE notes SET title = ?1, content = ?2, category_id = ?3, is_pinned = COALESCE(?4, is_pinned), updated_at = ?5 WHERE id = ?6",
-        params![stored_title, stored_content, category_id, is_pinned, now, id],
+        "UPDATE notes SET title = CASE WHEN ?7 THEN ?1 ELSE title END, content = ?2, category_id = ?3,
+         is_pinned = COALESCE(?4, is_pinned), updated_at = ?5 WHERE id = ?6",
+        params![stored_title, stored_content, category_id, is_pinned, now, id, update_title],
     ).map_err(|e| e.to_string())?;
 
     // 旧块立刻作废：否则 worker 重建前的这几秒里，语义搜索会拿旧正文当片段返回。

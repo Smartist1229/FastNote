@@ -278,6 +278,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         }
         hasUnsavedChangesRef.current = false;
         hasPendingSaveRef.current = false;
+        setSaveError(false);
         const current = noteRef.current;
         if (current) {
           setTitle(current.title);
@@ -336,7 +337,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       while (isSavingRef.current && Date.now() < deadline) {
         await new Promise((resolve) => window.setTimeout(resolve, 15));
       }
-      await onSaveRef.current(noteId, snapshot.title, snapshot.content, snapshot.categoryId);
+      const saved = await onSaveRef.current(noteId, snapshot.title, snapshot.content, snapshot.categoryId);
+      if (!saved) throw new Error("save failed");
     };
     void write().then(
       () => {
@@ -534,6 +536,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       }
       if (!hasUnsavedChangesRef.current) return;
       isSavingRef.current = true;
+      setSaveError(false);
       try {
         do {
           hasPendingSaveRef.current = false;
@@ -566,13 +569,15 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       return;
     }
     isSavingRef.current = true;
+    setSaveError(false);
     try {
       do {
         hasPendingSaveRef.current = false;
         const savedTitle = latestTitleRef.current;
         const savedContent = latestContentRef.current;
         const savedCategoryId = latestCategoryIdRef.current;
-        await onSave(savingNoteId, savedTitle, savedContent, savedCategoryId);
+        const saved = await onSave(savingNoteId, savedTitle, savedContent, savedCategoryId);
+        if (!saved) throw new Error("save failed");
         /*
          * 写入期间又改了内容：这次写进去的是旧快照，脏标记不能清。
          * 否则宿主把旧内容回声进 note 时，下面的同步 effect 会拿旧文本覆盖新输入，
@@ -598,17 +603,16 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         }
       } while (hasPendingSaveRef.current && currentNoteIdRef.current === savingNoteId);
     } catch (error) {
-      // 写库失败：保留脏标记，下次输入或切笔记时会再试一次；同时必须提示，否则用户以为已保存
       hasUnsavedChangesRef.current = true;
+      setSaveError(true);
       console.error("保存笔记失败:", error);
-      showToast(t("保存失败，请重试"), "error");
     } finally {
       isSavingRef.current = false;
     }
     if (hasPendingSaveRef.current && currentNoteIdRef.current !== savingNoteId) {
       void saveNow();
     }
-  }, [onSave, showToast, t]);
+  }, [onSave]);
 
   /** 把「立即写回电脑文件」交给外部（切换/关闭文件前 flush） */
   useEffect(() => {
@@ -692,8 +696,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     return d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   };
 
-  /** 外部文件写回状态（顶部提示条用） */
-  const externalStatus = saveError
+  /** 保存状态：外部文件显示在顶部提示条，笔记显示在工具栏 */
+  const saveStatus = saveError
     ? { text: t("保存失败"), cls: "text-danger" }
     : hasUnsavedChangesRef.current
     ? { text: t("保存中…"), cls: "text-info" }
@@ -814,8 +818,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             <span className="text-[11px] text-info-deep truncate" title={externalFilePath ?? undefined}>
               {t("正在编辑电脑文件")}
             </span>
-            {externalStatus && (
-              <span className={`text-[11px] flex-shrink-0 ${externalStatus.cls}`}>· {externalStatus.text}</span>
+            {saveStatus && (
+              <span className={`text-[11px] flex-shrink-0 ${saveStatus.cls}`}>· {saveStatus.text}</span>
             )}
             {enableAI && (
               <span className="text-[11px] text-faint truncate" title={t("AI 无法读取内容，请保存到分组")}>
@@ -878,6 +882,16 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     )}
                   </div>
                 )
+              ) : saveError ? (
+                <button
+                  type="button"
+                  onClick={() => void saveNow()}
+                  title={t("重试")}
+                  className="flex items-center gap-1 px-2 py-1 rounded-md text-danger hover:bg-danger-soft transition-colors"
+                >
+                  <span className="text-[11px] font-medium">{t("保存失败")}</span>
+                  <span className="text-[10px] opacity-70">· {t("重试")}</span>
+                </button>
               ) : hasUnsavedChangesRef.current ? (
                 <span className="flex items-center gap-1.5 px-2 py-1 rounded-md bg-warning-soft text-warning">
                   <span className="w-1.5 h-1.5 rounded-full bg-warning animate-pulse-dot" />

@@ -12,7 +12,6 @@ import type { Category, Note } from "@/interface/note/note";
 import type { ConfirmOptions } from "@/interface/app/ui";
 import type { EncryptionScope } from "@/interface/system/encryption";
 import type { AiAccessLevel } from "@/interface/ai/aiAccess";
-import { AI_ACCESS_LABELS } from "@/interface/ai/aiAccess";
 import * as notesApi from "@/api/note/notes";
 import * as categoriesApi from "@/api/note/categories";
 import { onAppEvent } from "@/shared/bus";
@@ -186,13 +185,12 @@ export function useNotesState({
       const note = await notesApi.createNote(title, content, categoryId, defaultNoteAiAccess);
       logAction("note.save_preview", title);
       setNotes((prev) => [...prev, note]);
-      // 同上：就地更新，不做一次全量读回；成功提示放到所有状态落地之后
+      // 就地更新，避免全量读回冲掉编辑中的状态
       setAllNotesCount((count) => count + 1);
       setSelectedCategoryId(categoryId);
       setExpandedDrawer(categoryId === null ? 'uncategorized' : categoryId);
       setSelectedNote(note);
       void pluginContributions.emitHook("note-create", { note, isExternal: false });
-      showToast(t("已保存为笔记"), "success");
     } catch (error) {
       console.error("Failed to save preview as note:", error);
       showToast(t("保存失败，请重试"), "error");
@@ -201,31 +199,39 @@ export function useNotesState({
   };
 
   /**
-   * 笔记落库：所有保存排进同一队列串行执行，保证写入顺序与编辑顺序一致。
-   * 成功后同步 notes 与 selectedNote 的 updated_at，只更新仍处于选中态的那条。
+   * 笔记落库：串行执行并返回是否成功。单次失败不会阻断后续队列，
+   * 编辑器据此保留未保存状态；成功后才同步列表与 updated_at。
    */
-  const handleSaveNote = async (id: string, title: string, content: string, categoryId: string | null) => {
-    // 锁着的加密笔记没有可用密钥：后端会拒绝，这里直接跳过避免把明文停留在队列里
+  const handleSaveNote = async (
+    id: string,
+    title: string,
+    content: string,
+    categoryId: string | null,
+  ): Promise<boolean> => {
     const target = notesRef.current.find((n) => n.id === id);
-    if (target && target.enc_mode !== 0 && target.is_locked) return;
-    saveQueueRef.current = saveQueueRef.current.then(async () => {
+    if (target && target.enc_mode !== 0 && target.is_locked) return false;
+
+    const task = saveQueueRef.current.then(async (): Promise<boolean> => {
       try {
-        await notesApi.updateNote(id, title, content, categoryId);
-        logAction("note.save", title, { key: `save-${id}`, throttleMs: SAVE_THROTTLE_MS });
-        const now = new Date().toISOString();
-        setNotes((prev) =>
-          prev.map((n) => (n.id === id ? { ...n, title, content, category_id: categoryId, updated_at: now } : n))
-        );
-        if (selectedNoteRef.current?.id === id) {
-          setSelectedNote((prev) =>
-            prev && prev.id === id ? { ...prev, title, content, category_id: categoryId, updated_at: now } : prev
-          );
-        }
+        await notesApi.updateNote(id, title, content, categoryId, false);
       } catch (error) {
         console.error("Failed to save note:", error);
+        return false;
       }
+      logAction("note.save", title, { key: `save-${id}`, throttleMs: SAVE_THROTTLE_MS });
+      const now = new Date().toISOString();
+      setNotes((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, content, category_id: categoryId, updated_at: now } : n))
+      );
+      if (selectedNoteRef.current?.id === id) {
+        setSelectedNote((prev) =>
+          prev && prev.id === id ? { ...prev, content, category_id: categoryId, updated_at: now } : prev
+        );
+      }
+      return true;
     });
-    await saveQueueRef.current;
+    saveQueueRef.current = task.then(() => undefined, () => undefined);
+    return task;
   };
 
   /** 正在删除中的笔记 id：按住 Delete 连发时挡住重复请求 */
@@ -297,7 +303,6 @@ export function useNotesState({
       await notesApi.pinNote(note.id, !note.is_pinned);
       logAction(note.is_pinned ? "note.unpin" : "note.pin", note.title);
       await loadData();
-      showToast(note.is_pinned ? t("已取消收藏") : t("已收藏"), "success");
     } catch {
       showToast(t("操作失败"), "error");
     }
@@ -315,9 +320,6 @@ export function useNotesState({
       logAction("note.ai_access", `${note.title} → ${level}`);
       setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, ai_access: level } : n)));
       setSelectedNote((prev) => (prev && prev.id === note.id ? { ...prev, ai_access: level } : prev));
-      showToast(t("「{name}」的 AI 访问已设为{level}", {
-        name: note.title || t("无标题"), level: t(AI_ACCESS_LABELS[level]),
-      }), "success");
     } catch {
       showToast(t("操作失败，请重试"), "error");
     }
@@ -330,8 +332,7 @@ export function useNotesState({
    * 大库上要卡几秒；现在后端只 UPDATE category_id，前端就地改内存列表。
    *
    * 移动完成后：expandedDrawer 是单槽手风琴，把它指向目标分组就等于「关闭 A、打开 B」；
-   * 同时同步 selectedNote，否则正在编辑的那篇下一次 Ctrl+S 会用旧 category_id 把它挪回去。
-   * 提示放到全部状态更新之后，不会再出现「toast 先到、列表后到」。
+   * 同时同步 selectedNote，避免下一次保存把旧分组写回去。
    */
   const handleMoveNoteToCategory = async (note: Note, categoryId: string | null) => {
     if (note.category_id === categoryId) return;
@@ -353,22 +354,20 @@ export function useNotesState({
       }
       setSelectedCategoryId(categoryId);
       setExpandedDrawer(categoryId === null ? 'uncategorized' : categoryId);
-      showToast(t("移动成功"), "success");
     } catch {
       showToast(t("移动失败"), "error");
     }
   };
 
-  /** 重命名笔记标题：走 update_note，正文原样带回 */
+  /** 重命名只更新标题，不回传正文，也不与自动保存互相覆盖 */
   const handleRenameNote = async (note: Note, title: string) => {
     try {
-      await notesApi.updateNote(note.id, title, note.content, note.category_id);
+      await notesApi.renameNote(note.id, title);
       logAction("note.rename", title);
       setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, title } : n)));
       if (selectedNoteRef.current?.id === note.id) {
         setSelectedNote((prev) => (prev && prev.id === note.id ? { ...prev, title } : prev));
       }
-      // 成功不弹提示：改名是就地发生的，标题已经在眼前变了，再弹一条只是噪音
     } catch {
       showToast(t("重命名失败，请重试"), "error");
     }
