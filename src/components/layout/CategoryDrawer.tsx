@@ -92,6 +92,12 @@ export const DrawerNoteItem: React.FC<{
        */
       onClick={isRenaming ? undefined : (event) => onSelectNote(note, event.detail >= 2 ? "pinned" : "preview")}
       onContextMenu={(e) => onContextMenu?.(e, note)}
+      /*
+       * 折叠分组里可能有几百条笔记，视口外的行没必要参与布局与绘制。
+       * content-visibility 让浏览器跳过离屏行，auto 的 contain-intrinsic-size
+       * 会记住上次高度，滚动条不会来回跳。
+       */
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 2.5rem' }}
       className={`drawer-note group/note relative pl-3 pr-2 py-1 rounded-lg cursor-pointer border transition-all duration-200 ${
         isSelected
           ? 'bg-primary-100 note-selected-bg border-primary-200'

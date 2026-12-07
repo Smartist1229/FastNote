@@ -1,6 +1,6 @@
 use crate::models::*;
 use chrono::{Duration, Local};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Transaction};
 use serde_json::json;
 use tauri::{AppHandle, State};
 use crate::AppState;
@@ -88,15 +88,31 @@ pub fn get_trash_notes(state: State<AppState>) -> Result<Vec<Note>, String> {
 
 /// 永久删除笔记时清掉所有按 note_id 存的旁路行（密钥、语义块、索引状态）。
 /// 没有外键，只能逐表删，否则 encrypted_keys 会留孤儿行。
-pub(crate) fn drop_note_side_rows(conn: &Connection, note_id: &str) -> Result<(), String> {
-    conn.execute("DELETE FROM note_chunks WHERE note_id = ?1", params![note_id])
+pub(crate) fn drop_note_side_rows_tx(tx: &Transaction<'_>, note_id: &str) -> Result<(), String> {
+    tx.execute("DELETE FROM note_chunks WHERE note_id = ?1", params![note_id])
         .map_err(|e| e.to_string())?;
-    conn.execute(
+    tx.execute(
         "DELETE FROM note_index_state WHERE note_id = ?1",
         params![note_id],
     )
     .map_err(|e| e.to_string())?;
-    encryption::cleanup_note_key(conn, note_id)
+    tx.execute(
+        "DELETE FROM encrypted_keys WHERE scope = 'note' AND ref_id = ?1",
+        params![note_id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn delete_note_tx(tx: &Transaction<'_>, id: &str) -> Result<bool, String> {
+    let changed = tx
+        .execute("DELETE FROM notes WHERE id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    purge_note_history(tx, id)?;
+    drop_note_side_rows_tx(tx, id)?;
+    tx.execute("DELETE FROM note_tags WHERE note_id = ?1", params![id])
+        .map_err(|e| e.to_string())?;
+    Ok(changed > 0)
 }
 
 #[tauri::command(async)]
@@ -105,25 +121,21 @@ pub fn delete_note_permanently(
     id: String,
     state: State<AppState>,
 ) -> Result<(), String> {
-    let conn = state.conn.lock().unwrap();
-
-    // 正文一删就找不到图片路径了，先把这份笔记（含历史快照）用到的图记下来
+    let mut conn = state.conn.lock().unwrap();
     let candidates = crate::attachments::collect_notes_attachment_paths(&conn, std::slice::from_ref(&id));
 
-    conn.execute("DELETE FROM notes WHERE id = ?1", params![&id])
-        .map_err(|e| e.to_string())?;
-    purge_note_history(&conn, &id)?;
-    drop_note_side_rows(&conn, &id)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    if !delete_note_tx(&tx, &id)? {
+        return Err("笔记不存在或已删除".to_string());
+    }
+    prune_tag_links(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
     state.encryption.lock(encryption::NOTE_SCOPE, &id, true);
 
-    // 图片也一起回收：没人再引用的删文件 + 删 attachments 行，空分桶目录顺手删掉
-    crate::attachments::purge_unreferenced_attachments(&app, &conn, &candidates)?;
-
-    // 没开级联外键，笔记没了标签关联会留成孤儿（list_tags 的计数会飘）
-    prune_tag_links(&conn)?;
-    drop(conn);
+    if let Err(error) = crate::attachments::purge_unreferenced_attachments(&app, &conn, &candidates) {
+        crate::log_warn!("attachment cleanup after note deletion failed: {error}");
+    }
     semantic::invalidate(&state.semantic);
-
     Ok(())
 }
 
@@ -134,40 +146,33 @@ pub fn delete_multiple_notes_permanently(
     ids: Vec<String>,
     state: State<AppState>,
 ) -> Result<usize, String> {
-    let conn = state.conn.lock().unwrap();
-
-    // 删除前先收齐这批笔记用到的图片；删完后再统一判断还有没有人引用
+    let mut conn = state.conn.lock().unwrap();
     let mut candidates: Vec<String> = Vec::new();
-    for id in ids {
-        /*
-         * 加密笔记同样删除：`drop_note_side_rows` 里的 cleanup_note_key 会
-         * 一并清掉它的 note 级密钥。分组加密（enc_mode=2）的密钥挂在分组上，
-         * 删单篇不碰分组密钥，同组其他笔记不受影响。
-         */
+    for id in &ids {
         candidates.extend(crate::attachments::collect_notes_attachment_paths(
             &conn,
-            std::slice::from_ref(&id),
+            std::slice::from_ref(id),
         ));
-        conn.execute("DELETE FROM notes WHERE id = ?1", params![&id])
-            .map_err(|e| e.to_string())?;
-        purge_note_history(&conn, &id)?;
-        drop_note_side_rows(&conn, &id)?;
-        state.encryption.lock(encryption::NOTE_SCOPE, &id, true);
+    }
+
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    for id in &ids {
+        delete_note_tx(&tx, id)?;
+    }
+    prune_tag_links(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    for id in &ids {
+        state.encryption.lock(encryption::NOTE_SCOPE, id, true);
     }
 
     crate::attachments::purge_unreferenced_attachments(&app, &conn, &candidates)?;
-
-    prune_tag_links(&conn)?;
-    drop(conn);
     semantic::invalidate(&state.semantic);
-
-    // 加密笔记不再跳过，返回 0 表示「一条都没漏」
     Ok(0)
 }
 
 #[tauri::command(async)]
 pub fn cleanup_old_trash(app: AppHandle, state: State<AppState>) -> Result<(), String> {
-    let conn = state.conn.lock().unwrap();
+    let mut conn = state.conn.lock().unwrap();
     let thirty_days_ago = Local::now() - Duration::days(30);
     let threshold = thirty_days_ago.to_rfc3339();
 
@@ -187,28 +192,17 @@ pub fn cleanup_old_trash(app: AppHandle, state: State<AppState>) -> Result<(), S
     };
     let candidates = crate::attachments::collect_notes_attachment_paths(&conn, &expired);
 
-    // 加密笔记不参与自动清理：它们的密文和密钥只能由用户先永久解密再删除
-    conn.execute(
-        "DELETE FROM notes_history WHERE note_id IN (
-            SELECT id FROM notes WHERE is_deleted = 1 AND deleted_at < ?1 AND COALESCE(enc_mode, 0) = 0
-         )",
-        params![threshold],
-    )
-    .map_err(|e| e.to_string())?;
-    conn.execute(
-        "DELETE FROM notes WHERE is_deleted = 1 AND deleted_at < ?1 AND COALESCE(enc_mode, 0) = 0",
-        params![threshold],
-    )
-    .map_err(|e| e.to_string())?;
-    for id in expired {
-        drop_note_side_rows(&conn, &id)?;
-        state.encryption.lock(encryption::NOTE_SCOPE, &id, true);
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    for id in &expired {
+        delete_note_tx(&tx, id)?;
+    }
+    prune_tag_links(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    for id in &expired {
+        state.encryption.lock(encryption::NOTE_SCOPE, id, true);
     }
 
     crate::attachments::purge_unreferenced_attachments(&app, &conn, &candidates)?;
-
-    prune_tag_links(&conn)?;
-    drop(conn);
     semantic::invalidate(&state.semantic);
 
     Ok(())

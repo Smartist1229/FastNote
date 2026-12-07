@@ -21,7 +21,7 @@ import * as notesApi from "@/api/note/notes";
 import { onAppEvent } from "@/shared/bus";
 import { isAiBusy } from "@/features/ai/aiActivity";
 import { pluginContributions } from "@/plugins/contributions";
-import { dropTabEditor, pruneTabEditors, tabFlush } from "./activeEditor";
+import { dropTabEditor, pruneTabEditors, tabFlush, trackTabWrite } from "./activeEditor";
 import {
   externalTabKey,
   historyTabKey,
@@ -156,7 +156,9 @@ export function useEditorTabs({
 
   /** 外部文件标签在被切走/关闭前先写回，否则丢最后一次防抖编辑 */
   const flushTab = (tab: EditorTab | null): void => {
-    if (tab?.kind === "external") tabFlush(tab.key)?.();
+    if (tab?.kind !== "external") return;
+    const task = tabFlush(tab.key)?.();
+    if (task) trackTabWrite(task);
   };
 
   /**
@@ -237,7 +239,7 @@ export function useEditorTabs({
    * 已经开过的笔记一律不新建标签，只切过去 —— 否则「点回正在编辑的那篇」会多出一条重复标签，
    * 两条标签各挂一个编辑器实例，同一篇笔记会被两份快照轮流写库。
    */
-  const openNote = useCallback((note: Note, requested: NoteOpenMode = "preview") => {
+  const openNoteResolved = useCallback((note: Note, requested: NoteOpenMode = "preview") => {
     // 锁着的加密内容没有正文：先解锁，成功后由 handleUnlockSubmit 再调回来
     if (note.enc_mode !== 0 && note.is_locked) {
       const groupScope = note.enc_mode === 2 && note.category_id !== null;
@@ -287,6 +289,37 @@ export function useEditorTabs({
     flashFocusRef.current(note.id);
     snapshotSession(note.id);
   }, [closeKeys, setSelectedCategoryId, setExpandedDrawer]);
+
+  const openNoteResolvedRef = useRef(openNoteResolved);
+  openNoteResolvedRef.current = openNoteResolved;
+  /** 已经按 id 回读过正文的笔记对象：同一个列表项不重复请求 */
+  const hydratedNotesRef = useRef(new WeakSet<Note>());
+
+  /**
+   * 打开笔记（对外的统一入口）。
+   *
+   * 列表只带元数据，直接拿它建标签会把编辑器打开成空白页：这里先按 id 回读一次正文，
+   * 再用完整对象走正常打开流程。已有正文（搜索命中、AI 选中的笔记）不再回读。
+   */
+  const openNote = useCallback((note: Note, requested: NoteOpenMode = "preview") => {
+    const resolved = openNoteResolvedRef.current;
+    const needsContent =
+      !hydratedNotesRef.current.has(note) &&
+      !note.has_content &&
+      !(note.enc_mode !== 0 && note.is_locked) &&
+      (note.enc_mode !== 0 || (note.excerpt ?? "") !== "");
+    if (!needsContent) {
+      resolved(note, requested);
+      return;
+    }
+    void notesApi
+      .getNote(note.id)
+      .then((full) => {
+        hydratedNotesRef.current.add(full);
+        resolved(full, requested);
+      })
+      .catch(() => resolved(note, requested));
+  }, []);
 
   /** 预览标签就地转常驻（双击标签、双击已打开的笔记、开始编辑正文都会走） */
   const promoteTab = useCallback((key: string) => {
@@ -553,7 +586,39 @@ export function useEditorTabs({
    * 必须做：后台标签保存后列表变了，切回来如果还用旧快照，编辑器会把刚存的内容顶回去。
    * 只比较编辑器读得到的字段，避免 updated_at 之类无关差异引发整片重渲染。
    */
+  /** 正在补拉正文的笔记 id：同一次数据变更里不重复请求 */
+  const refreshingTabsRef = useRef(new Set<string>());
+
   const syncNotes = useCallback((notes: Note[]) => {
+    /*
+     * 列表不带正文，但 `updated_at` 变了说明这篇在别处被改过（AI / 插件 / 另开窗口）。
+     * 先按 id 补拉正文，再更新标签；否则后台标签会一直显示旧内容，
+     * 切回去一保存还会把别人的修改覆盖掉。
+     */
+    for (const tab of stateRef.current.tabs) {
+      if (tab.kind !== "note") continue;
+      const meta = notes.find((note) => note.id === tab.note.id);
+      if (!meta || meta.has_content || meta.is_locked) continue;
+      if (meta.updated_at === tab.note.updated_at) continue;
+      if (refreshingTabsRef.current.has(meta.id)) continue;
+      refreshingTabsRef.current.add(meta.id);
+      void notesApi
+        .getNote(meta.id)
+        .then((full) => {
+          refreshingTabsRef.current.delete(meta.id);
+          setState((cur) => ({
+            ...cur,
+            tabs: cur.tabs.map((item) =>
+              item.kind === "note" && item.note.id === full.id
+                ? { ...item, note: full, title: full.title }
+                : item,
+            ),
+          }));
+        })
+        .catch(() => {
+          refreshingTabsRef.current.delete(meta.id);
+        });
+    }
     setState((prev) => {
       let changed = false;
       const next: EditorTab[] = [];
@@ -562,12 +627,20 @@ export function useEditorTabs({
           next.push(tab);
           continue;
         }
-        const fresh = notes.find((note) => note.id === tab.note.id);
-        if (!fresh) {
+        const freshMeta = notes.find((note) => note.id === tab.note.id);
+        if (!freshMeta) {
           // 笔记已被删除：标签跟着消失
           changed = true;
           continue;
         }
+        /*
+         * 列表只带元数据：正文要沿用标签里的副本，否则每次数据刷新都会把编辑器清空。
+         * 只有明确带回正文（has_content）或笔记已锁定时，才用列表里的 content。
+         */
+        const fresh: Note =
+          freshMeta.has_content || freshMeta.is_locked
+            ? freshMeta
+            : { ...freshMeta, content: tab.note.content };
         if (fresh.enc_mode !== 0 && fresh.is_locked && !tab.note.is_locked) {
           // 刚刚被锁定（一键锁定 / 加密 / 切走锁回）：标签一并关掉，
           // 否则明文副本还留在隐藏的编辑器实例里，解锁语义就名存实亡了

@@ -14,15 +14,27 @@ export interface TabEditorHandles {
   /** 命令面板用：切换视图 / 全屏 / 查找 / 丢弃草稿 */
   actions: NoteEditorActions | null;
   /** 外部文件模式：立即写回磁盘（切标签 / 关标签前调用） */
-  flush: (() => void) | null;
+  flush: (() => Promise<boolean>) | null;
+  /** 退出前等待所有未保存内容落盘；返回是否成功 */
+  flushAndWait: (() => Promise<boolean>) | null;
   /** 保存到文件（Ctrl+S / 侧栏右键「保存笔记」） */
   exportNote: (() => void) | null;
 }
 
-const EMPTY: TabEditorHandles = { actions: null, flush: null, exportNote: null };
+const EMPTY: TabEditorHandles = { actions: null, flush: null, flushAndWait: null, exportNote: null };
 
 const handles = new Map<string, TabEditorHandles>();
+const pendingWrites = new Set<Promise<unknown>>();
 let activeKey: string | null = null;
+
+/** 跟踪标签关闭 / 切换后仍在进行的补写，避免退出时漏掉已卸载编辑器 */
+export const trackTabWrite = (task: Promise<unknown>): void => {
+  pendingWrites.add(task);
+  void task.then(
+    () => pendingWrites.delete(task),
+    () => pendingWrites.delete(task),
+  );
+};
 
 /** App 每帧同步：标签切换后所有「当前编辑器」读取都跟着指向新标签 */
 export const setActiveEditorKey = (key: string | null): void => {
@@ -57,12 +69,30 @@ export const pruneTabEditors = (aliveKeys: Iterable<string>): void => {
   }
 };
 
+/** 退出前冲刷全部编辑器及已卸载标签的补写；任一失败则返回 false */
+export const flushAllTabEditors = async (): Promise<boolean> => {
+  const results = await Promise.all(
+    [...handles.values()].map((handle) => handle.flushAndWait?.() ?? Promise.resolve(true)),
+  );
+  let allSaved = results.every(Boolean);
+  for (let round = 0; round < 3 && pendingWrites.size > 0; round += 1) {
+    const writes = await Promise.allSettled([...pendingWrites]);
+    if (writes.some((result) => result.status === "rejected" || result.value === false)) {
+      allSaved = false;
+    }
+  }
+  return allSaved && pendingWrites.size === 0;
+};
+
 /** 当前激活标签的句柄；标签里的编辑器还没就绪时返回 null */
 export const activeTabEditor = (): TabEditorHandles | null =>
   activeKey === null ? null : handles.get(activeKey) ?? null;
 
 /** 指定标签的「立即写回」：切走 / 关闭外部文件标签前用它，不依赖当前激活项 */
-export const tabFlush = (key: string): (() => void) | null => handles.get(key)?.flush ?? null;
+export const tabFlush = (key: string): (() => Promise<boolean>) | null => {
+  const handle = handles.get(key);
+  return handle?.flushAndWait ?? handle?.flush ?? null;
+};
 
 /** 当前激活标签的「保存到文件」 */
 export const activeTabExport = (): (() => void) | null => activeTabEditor()?.exportNote ?? null;

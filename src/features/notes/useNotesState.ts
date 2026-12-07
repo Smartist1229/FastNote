@@ -16,6 +16,7 @@ import * as notesApi from "@/api/note/notes";
 import * as categoriesApi from "@/api/note/categories";
 import { onAppEvent } from "@/shared/bus";
 import { activeTabEditor } from "@/features/tabs/activeEditor";
+import { invalidateNoteCorpus } from "@/hooks/useNoteCorpus";
 import { pluginContributions } from "@/plugins/contributions";
 import { useI18n } from "@/i18n";
 import { useToast } from "@/components/common/Toast";
@@ -111,13 +112,29 @@ export function useNotesState({
       setCategories(cats);
       setNotes(allNotes);
       setAllNotesCount(allNotes.length);
+      // 列表元数据可能已变（标题/分组/删除），搜索语料必须重取，不能拿旧正文匹配
+      invalidateNoteCorpus();
       // 分组可能在别处被删（如 AI 调用 deleteCategory），这里统一校验，避免
       // selectedCategoryId 悬空，否则之后「新建笔记」会带上一个已不存在的分组 ID。
       setSelectedCategoryId((prev) => (prev !== null && !cats.some((c) => c.id === prev) ? null : prev));
       const currentSelectedNote = selectedNoteRef.current;
       if (currentSelectedNote) {
         const updatedNote = allNotes.find((note) => note.id === currentSelectedNote.id);
-        setSelectedNote(updatedNote ?? null);
+        if (!updatedNote) {
+          setSelectedNote(null);
+        } else if (updatedNote.enc_mode !== 0 && updatedNote.is_locked) {
+          setSelectedNote(updatedNote);
+        } else {
+          /*
+           * 列表不带正文：直接用列表项替换会把已打开笔记的正文冲成空串。
+           * 按 id 回读一次，AI 改库后的内容也能同步到编辑器。
+           */
+          try {
+            setSelectedNote(await notesApi.getNote(updatedNote.id));
+          } catch {
+            setSelectedNote(updatedNote);
+          }
+        }
       }
       setDataLoaded(true);
     } catch (error) {
@@ -161,6 +178,7 @@ export function useNotesState({
       );
       logAction("note.create", note.title);
       setNotes((prev) => [...prev, note]);
+      invalidateNoteCorpus();
       // 就地更新，不再 emit → loadData 全量读回：新笔记已经在内存里，
       // 重拉一遍只会让侧栏闪一下，还会把刚挂上的命名框冲掉。
       setAllNotesCount((count) => count + 1);
@@ -185,6 +203,7 @@ export function useNotesState({
       const note = await notesApi.createNote(title, content, categoryId, defaultNoteAiAccess);
       logAction("note.save_preview", title);
       setNotes((prev) => [...prev, note]);
+      invalidateNoteCorpus();
       // 就地更新，避免全量读回冲掉编辑中的状态
       setAllNotesCount((count) => count + 1);
       setSelectedCategoryId(categoryId);
@@ -219,9 +238,14 @@ export function useNotesState({
         return false;
       }
       logAction("note.save", title, { key: `save-${id}`, throttleMs: SAVE_THROTTLE_MS });
+      invalidateNoteCorpus();
       const now = new Date().toISOString();
       setNotes((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, content, category_id: categoryId, updated_at: now } : n))
+        prev.map((n) =>
+          n.id === id
+            ? { ...n, excerpt: content.slice(0, 180), category_id: categoryId, updated_at: now }
+            : n,
+        )
       );
       if (selectedNoteRef.current?.id === id) {
         setSelectedNote((prev) =>
@@ -279,8 +303,8 @@ export function useNotesState({
             try {
               await notesApi.restoreNote(note.id);
               await loadData();
-              // 只还原删除前的现场：当时开着才重新打开
-              if (wasOpen) setSelectedNote(note);
+              // 只还原删除前的现场：当时开着才重新打开（列表项没有正文，按 id 取回完整笔记）
+              if (wasOpen) setSelectedNote(await notesApi.getNote(note.id));
               logAction("note.restore", note.title);
               showToast(t("已恢复"), "success");
             } catch {

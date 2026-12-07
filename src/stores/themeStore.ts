@@ -44,34 +44,36 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** 待落库的最新一份；定时器触发时用它，保证冲下去的是最后一次改动 */
 let pending: ThemeSettings | null = null;
 
-const writeNow = async (settings: ThemeSettings): Promise<void> => {
+const writeNow = async (settings: ThemeSettings): Promise<boolean> => {
   try {
     await settingsApi.setAppSetting(THEME_KEY, JSON.stringify(settings));
+    return true;
   } catch (e) {
     console.error("保存主题设置失败：", e);
+    return false;
   }
 };
 
 /** 真正提交：清掉计时器并写出 pending */
-const commit = (): Promise<void> => {
+const commit = (): Promise<boolean> => {
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
   const next = pending;
   pending = null;
-  if (!next) return Promise.resolve();
+  if (!next) return Promise.resolve(true);
   return writeNow(next);
 };
 
 /** 写库；唯一写入口，整份覆盖，防抖合并连续改动 */
-export const saveThemeSettings = (settings: ThemeSettings): Promise<void> => {
+export const saveThemeSettings = (settings: ThemeSettings): Promise<boolean> => {
   pending = settings;
   if (saveTimer) clearTimeout(saveTimer);
   return new Promise((resolve) => {
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      void commit().finally(resolve);
+      void commit().then((saved) => resolve(saved), () => resolve(false));
     }, SAVE_DEBOUNCE_MS);
   });
 };
@@ -80,7 +82,7 @@ export const saveThemeSettings = (settings: ThemeSettings): Promise<void> => {
  * 立刻把挂起的写入冲下去（关窗、退出前兜底）。
  * 没有待写入内容时调用是安全的。
  */
-export const flushThemeSettings = (): Promise<void> => commit();
+export const flushThemeSettings = (): Promise<boolean> => commit();
 
 /**
  * 只恢复主题：丢弃尚未落库的改动并删除主题键，下次读取回退默认主题。

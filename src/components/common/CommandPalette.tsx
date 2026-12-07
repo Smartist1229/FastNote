@@ -3,8 +3,8 @@
  *
  * 一个浮层、两个 tab：跳转查笔记，命令执行动作。设计上的几条硬约束：
  * - **键位不抢编辑器的**：Ctrl+K 在编辑器里是「插入链接」，所以命令面板走 Ctrl+Shift+P；
- * - 结果是纯派生：笔记来自内存里的全量列表，正文匹配由 `lib/noteJump` 分片扫描，面板本身不发请求
- *   （只有按标签筛选时才走一次 `listNotesByTag`）；
+ * - 结果是纯派生：笔记来自内存里的元数据列表，正文匹配在需要时按需拉一次全库正文，
+ *   面板本身不做逐键请求（只有按标签筛选时才走一次 `listNotesByTag`）；
  * - 行是「可选中」与「分组标题」两种混排，键盘上下只跳过可选中项；
  * - 鼠标按下时阻止默认行为，焦点始终留在输入框里——否则点一下结果再按方向键就没反应了；
  * - **命令是标准指令**：每条命令有 snake_case 的 `token`，输入 `token 参数` 可直接执行；
@@ -26,6 +26,7 @@ import { Icon } from "@/components/common/Icon";
 import { KeyChips } from "@/components/common/KeyChips";
 import { fuzzyMatch, splitByRanges } from "@/lib/search/fuzzy";
 import { recentNotes, useNoteJump, type JumpHit } from "@/hooks/useNoteJump";
+import { useNoteCorpus } from "@/hooks/useNoteCorpus";
 import type { Category, Note, Tag } from "@/interface/note/note";
 
 export type PaletteMode = "jump" | "command";
@@ -247,7 +248,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const isTagMode = q.startsWith("#");
   const tagQuery = isTagMode ? q.slice(1).trim() : "";
   const jumpActive = open && mode === "jump" && !tagFilter && !isTagMode;
-  const jump = useNoteJump(notes, isTagMode ? "" : q, jumpActive);
+  // 跳转要扫正文，正文不在列表里：面板打开且有输入时按需拉一次语料
+  const { corpus: jumpCorpus } = useNoteCorpus(jumpActive && q.length > 0);
+  const jump = useNoteJump(jumpCorpus ?? notes, isTagMode ? "" : q, jumpActive);
 
   const categoryName = useCallback(
     (id: string | null) => categories.find((c) => c.id === id)?.name ?? t("未分类"),

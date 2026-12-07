@@ -9,6 +9,7 @@ import { useCallback, useMemo, useState } from "react";
 import type { Note } from "@/interface/note/note";
 import type { ExportTarget } from "@/interface/note/exportCategory";
 import { saveNoteAsFile } from "@/lib/note/noteFileExport";
+import * as notesApi from "@/api/note/notes";
 import { activeTabExport } from "@/features/tabs/activeEditor";
 import { useI18n } from "@/i18n";
 import { useToast } from "@/components/common/Toast";
@@ -44,7 +45,9 @@ export function useExportState({ selectedNote }: UseExportStateParams) {
       return;
     }
     try {
-      if (await saveNoteAsFile(note.title, note.content)) {
+      // 右键菜单里拿到的是元数据（无正文），导出前按 id 回读一次
+      const full = note.has_content ? note : await notesApi.getNote(note.id);
+      if (await saveNoteAsFile(full.title, full.content)) {
         showToast(t("导出成功！"), "success");
       }
     } catch (e) {

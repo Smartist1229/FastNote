@@ -104,7 +104,11 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
     [tabKey],
   );
   const registerFlush = useCallback(
-    (fn: (() => void) | null) => registerTabEditor(tabKey, "flush", fn),
+    (fn: (() => Promise<boolean>) | null) => registerTabEditor(tabKey, "flush", fn),
+    [tabKey],
+  );
+  const registerFlushAndWait = useCallback(
+    (fn: (() => Promise<boolean>) | null) => registerTabEditor(tabKey, "flushAndWait", fn),
     [tabKey],
   );
 
@@ -166,6 +170,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({
         isAiPanelOpen={isAiPanelOpen}
         onRegisterExport={registerExport}
         onRegisterFlushExternal={registerFlush}
+        onRegisterFlushAndWait={registerFlushAndWait}
         onRegisterActions={registerActions}
         enableAI={enableAI}
       />

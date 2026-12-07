@@ -17,6 +17,24 @@ pub fn should_show_on_startup(app: AppHandle) -> bool {
     !(launched_from_autostart() && minimize_to_tray && tray_on)
 }
 
+/// 前端已收到退出请求，取消“无前端响应”的超时兜底。
+#[tauri::command]
+pub fn ack_app_exit() {
+    crate::acknowledge_app_exit();
+}
+
+/// 用户取消退出或退出命令调用失败。
+#[tauri::command]
+pub fn cancel_app_exit() {
+    crate::clear_exit_request();
+}
+
+/// 前端完成退出前保存后调用。
+#[tauri::command]
+pub fn finish_app_exit(app: AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 pub fn get_system_locale() -> Option<String> {
     i18n::system_locale()

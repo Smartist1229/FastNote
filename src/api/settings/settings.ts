@@ -8,6 +8,27 @@
 
 import { invoke } from '@tauri-apps/api/core';
 
+const pendingWrites = new Set<Promise<void>>();
+
+const trackWrite = (request: Promise<void>): Promise<void> => {
+  pendingWrites.add(request);
+  void request.then(
+    () => pendingWrites.delete(request),
+    () => pendingWrites.delete(request),
+  );
+  return request;
+};
+
+/** 退出前等待在途设置写入；任一失败返回 false */
+export const flushPendingSettings = async (): Promise<boolean> => {
+  let allSaved = true;
+  for (let round = 0; round < 3 && pendingWrites.size > 0; round += 1) {
+    const results = await Promise.allSettled([...pendingWrites]);
+    if (results.some((result) => result.status === 'rejected')) allSaved = false;
+  }
+  return allSaved && pendingWrites.size === 0;
+};
+
 /** 读取全部设置（get_app_settings）；读取失败时返回 {} 并打印错误，调用方回退默认值 */
 export const getAppSettings = async (): Promise<Record<string, string>> => {
   try {
@@ -19,13 +40,13 @@ export const getAppSettings = async (): Promise<Record<string, string>> => {
 };
 
 /** 写入或覆盖一个设置项（set_app_setting），失败会 reject */
-export const setAppSetting = async (key: string, value: string): Promise<void> => {
-  return await invoke('set_app_setting', { key, value });
+export const setAppSetting = (key: string, value: string): Promise<void> => {
+  return trackWrite(invoke('set_app_setting', { key, value }));
 };
 
 /** 删除一个设置项（delete_app_setting），下次读取即回退默认值 */
-export const deleteAppSetting = async (key: string): Promise<void> => {
-  return await invoke('delete_app_setting', { key });
+export const deleteAppSetting = (key: string): Promise<void> => {
+  return trackWrite(invoke('delete_app_setting', { key }));
 };
 
 /* ---------- 单实例 / 托盘 / 窗口管理 ---------- */

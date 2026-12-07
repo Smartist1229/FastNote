@@ -8,13 +8,14 @@
  * - expandedDrawer 由 App 持有，同一时刻只展开一个抽屉（手风琴）。
  * - searchQuery 非空时忽略 view，扁平展示三组搜索结果。
  * - 副作用：内部拖拽落点与右键菜单共用 App 传入的 onMoveToCategory（写库 + 就地刷新 + 开关抽屉）。
- * - 主列表带正文（AI 需要读未打开的笔记），搜索直接在 notes 上匹配，无需额外请求。
+ * - 主列表只带元数据；搜索时再按需拉全库正文（useNoteCorpus），避免启动阶段搬运整库内容。
  */
 import { useI18n } from "@/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Category, Note } from "@/interface/note/note";
 import type { SidebarProps } from "@/interface/note/sidebar";
 import type { ContextMenuItem } from "@/interface/app/ui";
+import { useNoteCorpus } from '@/hooks/useNoteCorpus';
 import { useToast } from '@/components/common/Toast';
 import { ContextMenu, useContextMenu } from '@/components/common/ContextMenu';
 import { CategoryDrawer, UncategorizedDrawer, ChildNotesDrawer, DrawerNoteItem } from '@/components/layout/CategoryDrawer';
@@ -222,14 +223,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   /** 收藏聚合视图：所有已收藏笔记（沿用后端排序：置顶优先 + 当前排序字段） */
   const favoriteNotes = useMemo(() => notes.filter((n) => n.is_pinned), [notes]);
   /**
-   * 搜索：主列表已经带正文，直接在 notes 上匹配，不再额外拉数据。
+   * 搜索：列表只带元数据，进入搜索态后再按需拉一次全库正文。
    *
    * 匹配、片段、命中区间统一由 lib/noteSearch 计算（是否正则也在这里生效），
    * 三个虚拟分组共用同一批结果，避免"标题组和正文组判定不一致"这种不一致。
+   * 正文还没到时先用元数据列表，标题命中立即可见，正文命中随语料加载补上。
    */
+  const searching = searchQuery.trim().length > 0;
+  const { corpus: searchCorpus } = useNoteCorpus(searching);
+  const searchBase = searching && searchCorpus ? searchCorpus : notes;
   const { hits: searchHits, invalid: invalidRegex } = useMemo(
-    () => searchNotes(notes, searchQuery.trim(), useRegex),
-    [notes, searchQuery, useRegex],
+    () => searchNotes(searchBase, searchQuery.trim(), useRegex),
+    [searchBase, searchQuery, useRegex],
   );
   /** 语义命中异步补位：关键词结果不等它，避免慢请求把搜索框卡住 */
   const { hits: semanticHits, loading: semanticLoading } = useSemanticSearch(

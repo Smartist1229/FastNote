@@ -31,9 +31,10 @@ import { useSearchHistory } from "@/hooks/useSearchHistory";
 import { UpdateDialog } from "@/components/common/UpdateDialog";
 import { Icon } from "@/components/common/Icon";
 import { useI18n } from "@/i18n";
-import { takeRecoveryNotice } from "@/api/system/system";
+import { ackAppExit, cancelAppExit, finishAppExit, takeRecoveryNotice } from "@/api/system/system";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { flushThemeSettings } from "@/stores/themeStore";
+import { flushPendingSettings } from "@/api/settings/settings";
 import * as tagsApi from "@/api/note/tags";
 import * as aiApi from "@/api/ai/ai";
 
@@ -42,7 +43,7 @@ import { useAiState } from "@/features/ai/useAiState";
 import { useAiNoteActions } from "@/features/ai/useAiNoteActions";
 import { useCategoriesState } from "@/features/categories/useCategoriesState";
 import { useEditorTabs } from "@/features/tabs/useEditorTabs";
-import { activeTabEditor, setActiveEditorKey, tabFlush } from "@/features/tabs/activeEditor";
+import { activeTabEditor, flushAllTabEditors, setActiveEditorKey, tabFlush } from "@/features/tabs/activeEditor";
 import { tabTitleOf } from "@/features/tabs/types";
 import { EditorTabs } from "@/components/layout/EditorTabs";
 import { useNotesState } from "@/features/notes/useNotesState";
@@ -88,12 +89,59 @@ function AppContent() {
   const { locale, t } = useI18n();
   const { showToast } = useToast();
   const { confirm, confirmDialog } = useConfirm();
+  const exitingRef = useRef(false);
   const { recentFiles, pushRecentFile, removeRecentFile } = useRecentFiles();
   const { searchHistory, pushSearchQuery, removeSearchQuery, clearSearchHistory } = useSearchHistory();
 
   useEffect(() => {
     if (isTauri()) void invoke("set_app_locale", { locale }).catch(console.error);
   }, [locale]);
+
+  /** 关闭窗口 / 托盘退出：先保存全部标签与主题，失败时由用户决定是否强制退出 */
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void import("@tauri-apps/api/event").then(async ({ listen }) => {
+      const removeListener = await listen("fastnote://app-exit-requested", async () => {
+        await ackAppExit().catch(() => undefined);
+        if (exitingRef.current) return;
+        exitingRef.current = true;
+        const [notesSaved, themeSaved] = await Promise.all([
+          flushAllTabEditors(),
+          flushThemeSettings(),
+        ]);
+        await notes.saveQueueRef.current;
+        const settingsSaved = await flushPendingSettings();
+        if (!notesSaved || !themeSaved || !settingsSaved) {
+          const force = await confirm({
+            title: t("退出 FastNote"),
+            message: t("仍有内容未保存，确定强制退出吗？"),
+            confirmText: t("仍要退出"),
+            cancelText: t("取消"),
+            danger: true,
+          });
+          if (!force) {
+            exitingRef.current = false;
+            void cancelAppExit();
+            return;
+          }
+        }
+        try {
+          await finishAppExit();
+        } catch {
+          exitingRef.current = false;
+          void cancelAppExit();
+        }
+      });
+      if (disposed) removeListener();
+      else unlisten = removeListener;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [confirm, t]);
 
   /** 插件宿主：桥接 toast 并初始化（init 幂等，StrictMode 双调用安全） */
   useEffect(() => {

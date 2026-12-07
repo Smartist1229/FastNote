@@ -384,6 +384,8 @@ pub fn list_notes_by_tag(name: String, state: State<AppState>) -> Result<Vec<Not
                 id: row.get(0)?,
                 title: row.get(1)?,
                 content: row.get(2)?,
+                excerpt: String::new(),
+                has_content: true,
                 category_id: row.get(3)?,
                 created_at: row.get(4)?,
                 updated_at: row.get(5)?,

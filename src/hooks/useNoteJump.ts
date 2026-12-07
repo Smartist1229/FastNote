@@ -46,6 +46,9 @@ let cachedChars = 0;
 
 /** 取笔记正文的小写副本（带缓存与预算控制） */
 const lowerContentOf = (note: Note): string => {
+  // 列表元数据没有正文：不缓存空串，否则同一篇按 updated_at 命中的缓存会
+  // 在全文语料到达后仍然返回 ""，正文搜索永远搜不到。
+  if (!note.content) return "";
   const hit = contentCache.get(note.id);
   if (hit && hit.updatedAt === note.updated_at) return hit.lower;
   const lower = note.content.toLowerCase();

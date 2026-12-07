@@ -76,6 +76,8 @@ pub fn create_note(
         id,
         title,
         content,
+        excerpt: String::new(),
+        has_content: true,
         category_id,
         created_at: now.clone(),
         updated_at: now,
@@ -89,12 +91,39 @@ pub fn create_note(
     })
 }
 
-/// 查询笔记列表（含正文）。正文随列表一起返回，AI 读未打开的笔记也无需额外请求。
+/// 查询笔记列表（只含元数据与摘要，不含正文）。
+///
+/// 正文不再随列表下发：几千篇笔记时这就是启动与排序的全部开销。
+/// 打开某篇时走 `get_note`，AI / 搜索等确实要扫全文的场景走 `get_notes_with_content`。
 #[tauri::command(async)]
 pub fn get_notes(
     category_id: Option<String>,
     sort_by: String,
     sort_order: String,
+    state: State<AppState>,
+) -> Result<Vec<Note>, String> {
+    note_list(category_id, sort_by, sort_order, false, state)
+}
+
+/// 查询笔记列表（含正文）。
+///
+/// 只给明确需要全文的调用方（AI 搜索工具、本地搜索语料）用；
+/// 普通界面仍走 `get_notes`，避免把整库正文搬进内存。
+#[tauri::command(async)]
+pub fn get_notes_with_content(
+    category_id: Option<String>,
+    sort_by: String,
+    sort_order: String,
+    state: State<AppState>,
+) -> Result<Vec<Note>, String> {
+    note_list(category_id, sort_by, sort_order, true, state)
+}
+
+fn note_list(
+    category_id: Option<String>,
+    sort_by: String,
+    sort_order: String,
+    with_content: bool,
     state: State<AppState>,
 ) -> Result<Vec<Note>, String> {
     let conn = state.conn.lock().unwrap();
@@ -112,21 +141,23 @@ pub fn get_notes(
         _ => format!("ORDER BY is_pinned DESC, updated_at {}", order_direction),
     };
 
+    // 加密笔记的 content 是密文，摘要固定为空；正文列在元数据模式下直接给空串
+    let columns = format!(
+        "id, title, {} AS content, category_id, created_at, updated_at, is_deleted, deleted_at, \
+         is_pinned, ai_access, COALESCE(enc_mode, 0) AS enc_mode, \
+         CASE WHEN COALESCE(enc_mode, 0) = 0 THEN substr(content, 1, 180) ELSE '' END AS excerpt",
+        if with_content { "content" } else { "''" }
+    );
+
     let sql = if category_id.is_some() {
         format!(
-            "SELECT id, title, content, category_id, created_at, updated_at, is_deleted, deleted_at, is_pinned, ai_access, COALESCE(enc_mode, 0) AS enc_mode
-             FROM notes
-             WHERE is_deleted = 0 AND category_id = ?1
-             {}",
-            order_clause
+            "SELECT {} FROM notes WHERE is_deleted = 0 AND category_id = ?1 {}",
+            columns, order_clause
         )
     } else {
         format!(
-            "SELECT id, title, content, category_id, created_at, updated_at, is_deleted, deleted_at, is_pinned, ai_access, COALESCE(enc_mode, 0) AS enc_mode
-             FROM notes
-             WHERE is_deleted = 0
-             {}",
-            order_clause
+            "SELECT {} FROM notes WHERE is_deleted = 0 {}",
+            columns, order_clause
         )
     };
 
@@ -144,7 +175,14 @@ pub fn get_notes(
     for note in notes_iter {
         result.push(note.map_err(|e| e.to_string())?);
     }
-    encryption::apply_lock_state(&conn, &state.encryption, &mut result);
+    if with_content {
+        encryption::apply_lock_state(&conn, &state.encryption, &mut result);
+    } else {
+        encryption::apply_metadata_lock_state(&conn, &state.encryption, &mut result);
+    }
+    for note in &mut result {
+        note.has_content = with_content;
+    }
 
     Ok(result)
 }
@@ -156,7 +194,7 @@ pub fn get_note(id: String, state: State<AppState>) -> Result<Note, String> {
 
     let mut stmt = conn
         .prepare(
-            "SELECT id, title, content, category_id, created_at, updated_at, is_deleted, deleted_at, is_pinned, ai_access, COALESCE(enc_mode, 0) AS enc_mode
+            "SELECT id, title, content, category_id, created_at, updated_at, is_deleted, deleted_at, is_pinned, ai_access, COALESCE(enc_mode, 0) AS enc_mode, substr(content, 1, 180) AS excerpt
              FROM notes WHERE id = ?1",
         )
         .map_err(|e| e.to_string())?;
@@ -169,6 +207,7 @@ pub fn get_note(id: String, state: State<AppState>) -> Result<Note, String> {
         &state.encryption,
         std::slice::from_mut(&mut note),
     );
+    note.has_content = true;
     Ok(note)
 }
 
@@ -240,21 +279,17 @@ pub fn rename_note(id: String, title: String, state: State<AppState>) -> Result<
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn update_note(
+fn update_note_inner(
     id: String,
     title: String,
     content: String,
     category_id: Option<String>,
     is_pinned: Option<i64>,
-    update_title: Option<bool>,
-    app: AppHandle,
-    state: State<AppState>,
+    update_title: bool,
+    history_limit: u64,
+    history_interval_secs: i64,
+    state: &AppState,
 ) -> Result<(), String> {
-    let update_title = update_title.unwrap_or(true);
-    // 读设置要在锁住 conn 之前：read_setting_* 内部也会拿同一把锁
-    let limit = note_history_limit(&app);
-    let interval_secs = note_history_interval_secs(&app);
     let mut conn = state.conn.lock().unwrap();
     let now = Local::now().to_rfc3339();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -317,7 +352,7 @@ pub fn update_note(
             snap_content,
             old_category.as_deref(),
             &now,
-            interval_secs,
+            history_interval_secs,
         )?
     {
         snapshot_note(&tx, &id, &now, HISTORY_KIND_AUTO)?;
@@ -349,13 +384,39 @@ pub fn update_note(
     )
     .map_err(|e| e.to_string())?;
     if changed {
-        prune_note_history(&tx, &id, limit, &now)?;
+        prune_note_history(&tx, &id, history_limit, &now)?;
     }
     tx.commit().map_err(|e| e.to_string())?;
     drop(conn);
 
     semantic::invalidate(&state.semantic);
     Ok(())
+}
+
+#[tauri::command(async)]
+pub fn update_note(
+    id: String,
+    title: String,
+    content: String,
+    category_id: Option<String>,
+    is_pinned: Option<i64>,
+    update_title: Option<bool>,
+    app: AppHandle,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let limit = note_history_limit(&app);
+    let interval_secs = note_history_interval_secs(&app);
+    update_note_inner(
+        id,
+        title,
+        content,
+        category_id,
+        is_pinned,
+        update_title.unwrap_or(true),
+        limit,
+        interval_secs,
+        &state,
+    )
 }
 
 /// 设置单篇笔记的 AI 访问档位（0=禁止 / 1=只读 / 2=完全）。
@@ -478,6 +539,8 @@ pub fn plugin_create_note(
         id,
         title,
         content,
+        excerpt: String::new(),
+        has_content: true,
         category_id: category,
         created_at: now.clone(),
         updated_at: now,
@@ -497,9 +560,12 @@ pub fn plugin_update_note(
     title: Option<String>,
     content: Option<String>,
     plugin_id: String,
+    app: AppHandle,
     state: State<AppState>,
 ) -> Result<(), String> {
     require_plugin_permission(&plugin_id, "notes.write")?;
+    let limit = note_history_limit(&app);
+    let interval_secs = note_history_interval_secs(&app);
 
     let conn = state.conn.lock().unwrap();
 
@@ -515,30 +581,43 @@ pub fn plugin_update_note(
         return Err("无权修改此笔记：source_plugin 不匹配".into());
     }
 
-    let now = Local::now().to_rfc3339();
-
-    // 读取当前字段作为默认值，支持 title / content 单独更新
-    let (cur_title, cur_content): (String, String) = conn
+    let (cur_title, cur_content, category_id, enc_mode): (
+        String,
+        String,
+        Option<String>,
+        i64,
+    ) = conn
         .query_row(
-            "SELECT title, content FROM notes WHERE id = ?1",
+            "SELECT title, content, category_id, COALESCE(enc_mode, 0) FROM notes WHERE id = ?1",
             params![note_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .map_err(|e| e.to_string())?;
-
+    let (cur_title, cur_content) = encryption::open_note_fields(
+        &conn,
+        &state.encryption,
+        &note_id,
+        enc_mode,
+        category_id.as_deref(),
+        &cur_title,
+        &cur_content,
+    )?;
+    let updates_title = title.is_some();
     let new_title = title.unwrap_or(cur_title);
     let new_content = content.unwrap_or(cur_content);
-
-    conn.execute(
-        "UPDATE notes SET title = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
-        params![new_title, new_content, now, note_id],
-    )
-    .map_err(|e| e.to_string())?;
-
-    // 让语义索引 worker 知道这条笔记脏了
     drop(conn);
-    crate::semantic::invalidate(&state.semantic);
-    Ok(())
+
+    update_note_inner(
+        note_id,
+        new_title,
+        new_content,
+        category_id,
+        None,
+        updates_title,
+        limit,
+        interval_secs,
+        &state,
+    )
 }
 
 #[tauri::command(async)]

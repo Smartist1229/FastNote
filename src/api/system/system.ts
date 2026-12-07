@@ -47,6 +47,19 @@ export const exportDiagnostics = async (path: string): Promise<string> => {
   return await invoke<string>('export_diagnostics', { path });
 };
 
+export const ackAppExit = async (): Promise<void> => {
+  await invoke('ack_app_exit');
+};
+
+export const cancelAppExit = async (): Promise<void> => {
+  await invoke('cancel_app_exit');
+};
+
+/** 所有退出前保存完成后，通知后端结束进程 */
+export const finishAppExit = async (): Promise<void> => {
+  await invoke('finish_app_exit');
+};
+
 /**
  * 取走「上次启动数据库损坏被重建」的通知（`take_recovery_notice`）。
  *

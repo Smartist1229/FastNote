@@ -908,7 +908,7 @@ pub fn rollback_note_history(entry_id: i64, state: State<AppState>) -> Result<No
 
     let mut note = tx
         .query_row(
-            "SELECT id, title, content, category_id, created_at, updated_at, is_deleted, deleted_at, is_pinned, ai_access, COALESCE(enc_mode, 0) AS enc_mode
+            "SELECT id, title, content, category_id, created_at, updated_at, is_deleted, deleted_at, is_pinned, ai_access, COALESCE(enc_mode, 0) AS enc_mode, substr(content, 1, 180) AS excerpt
              FROM notes WHERE id = ?1",
             params![&note_id],
             map_row_to_note,
@@ -916,6 +916,7 @@ pub fn rollback_note_history(entry_id: i64, state: State<AppState>) -> Result<No
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     encryption::apply_lock_state(&conn, &state.encryption, std::slice::from_mut(&mut note));
+    note.has_content = true;
     drop(conn);
 
     semantic::invalidate(&state.semantic);

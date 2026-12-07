@@ -5,7 +5,14 @@ pub struct Note {
     /// 随机 UUID v4（TEXT 主键）。历史库里的加密笔记可能仍是旧数字 id 的字符串形式。
     pub id: String,
     pub title: String,
+    /// 正文。列表接口不下发正文（空串），按 id 单独读取或用 get_notes_with_content。
     pub content: String,
+    /// 列表摘要：正文前 180 个字符，加密笔记固定为空。
+    #[serde(default)]
+    pub excerpt: String,
+    /// 这次结果是否带回了正文。列表接口为 false；打开笔记 / 全文查询为 true。
+    #[serde(default)]
+    pub has_content: bool,
     /// 分组 id（TEXT 短随机串；旧数据里可能是数字 id 的字符串形式）
     pub category_id: Option<String>,
     pub created_at: String,

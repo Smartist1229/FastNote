@@ -12,7 +12,12 @@ import type { AiAccessLevel } from "../ai/aiAccess";
 export interface Note {
   id: string;
   title: string;
+  /** 正文；列表接口下为空串，打开笔记或按 id 读取时才有值 */
   content: string;
+  /** 列表摘要（正文前 180 字，加密笔记为空）；列表渲染直接用，不必碰 content */
+  excerpt?: string;
+  /** 本次结果是否带回了正文：列表为 false，打开笔记 / 全文查询为 true */
+  has_content?: boolean;
   /** 所属分组；null = 未分类 */
   category_id: string | null;
   created_at: string;

@@ -3,6 +3,7 @@ import * as categoriesApi from "@/api/note/categories";
 import * as tagsApi from "@/api/note/tags";
 import type { Note, Tag } from "@/interface/note/note";
 import { canAiReadCategory, canAiReadNote, canAiWriteCategory, type AiAccessRules } from "@/lib/ai/aiAccess";
+import { invalidateNoteCorpus } from "@/hooks/useNoteCorpus";
 
 /**
  * 按 ID 精确读取单条笔记（同名笔记也不会取错）。
@@ -11,7 +12,7 @@ import { canAiReadCategory, canAiReadNote, canAiWriteCategory, type AiAccessRule
  * 所有读写工具都经过这个函数，所以笔记级权限只需要在这一处判断。
  */
 export const fetchNoteById = async (noteId: string, access: AiAccessRules) => {
-  // 按 id 取单条：列表虽然也带正文，但没打开的笔记可能刚被别处改过，单条读取更能保证拿到最新内容
+  // 按 id 取单条：列表只带元数据，单条读取拿到的一定是最新正文
   let hit: Note | null = null;
   try {
     hit = await notesApi.getNote(noteId);
@@ -21,9 +22,14 @@ export const fetchNoteById = async (noteId: string, access: AiAccessRules) => {
   return hit && !hit.is_deleted && canAiReadNote(access, hit) ? hit : null;
 };
 
-/** 列表/搜索类工具共用：只保留未删除、且对 AI 开放的笔记 */
+/** 列表/搜索类工具共用：只保留未删除、且对 AI 开放的笔记。
+ *
+ * 界面列表不带正文，但 AI 的搜索工具确实要扫全文：这里按需取一次带正文的列表
+ * （只在工具被调用时发生，启动与滚动不承担这份开销）。
+ */
 export const visibleNotes = async (access: AiAccessRules) => {
-  const all = await notesApi.getNotes(null, "updated_at", "desc");
+  invalidateNoteCorpus();
+  const all = await notesApi.getNotesWithContent(null, "updated_at", "desc");
   return all.filter((n) => !n.is_deleted && canAiReadNote(access, n));
 };
 

@@ -106,7 +106,7 @@ pub fn delete_category(
     delete_notes: bool,
     state: State<AppState>,
 ) -> Result<(), String> {
-    let conn = state.conn.lock().unwrap();
+    let mut conn = state.conn.lock().unwrap();
 
     let encrypted = encryption::category_is_encrypted(&conn, &id)?;
     /*
@@ -119,6 +119,10 @@ pub fn delete_category(
         return Err(json!({ "code": "category_encrypted_keep" }).to_string());
     }
 
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let mut deleted_note_ids = Vec::new();
+    let mut candidates = Vec::new();
+
     if delete_notes {
         let now = Local::now().to_rfc3339();
         if encrypted {
@@ -128,7 +132,7 @@ pub fn delete_category(
              * 删除过程完全不碰明文：密文行照删即可。
              */
             let ids: Vec<String> = {
-                let mut stmt = conn
+                let mut stmt = tx
                     .prepare("SELECT id FROM notes WHERE category_id = ?1")
                     .map_err(|e| e.to_string())?;
                 let rows = stmt
@@ -137,33 +141,32 @@ pub fn delete_category(
                 rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
             };
             if !ids.is_empty() {
-                let candidates =
-                    crate::attachments::collect_notes_attachment_paths(&conn, &ids);
+                candidates = crate::attachments::collect_notes_attachment_paths(&tx, &ids);
                 for note_id in &ids {
-                    conn.execute("DELETE FROM notes WHERE id = ?1", params![note_id])
+                    tx.execute("DELETE FROM notes WHERE id = ?1", params![note_id])
                         .map_err(|e| e.to_string())?;
-                    super::history::purge_note_history(&conn, note_id)?;
-                    super::trash::drop_note_side_rows(&conn, note_id)?;
-                    state.encryption.lock(encryption::NOTE_SCOPE, note_id, true);
+                    super::history::purge_note_history(&tx, note_id)?;
+                    super::trash::drop_note_side_rows_tx(&tx, note_id)?;
+                    tx.execute("DELETE FROM note_tags WHERE note_id = ?1", params![note_id])
+                        .map_err(|e| e.to_string())?;
                 }
-                crate::attachments::purge_unreferenced_attachments(&app, &conn, &candidates)?;
-                super::tags::prune_tag_links(&conn)?;
+                deleted_note_ids = ids;
             }
         } else {
-            conn.execute(
+            tx.execute(
                 "UPDATE notes SET is_deleted = 1, deleted_at = ?1, category_id = NULL
                  WHERE category_id = ?2 AND COALESCE(enc_mode, 0) = 0",
                 params![now, id],
             ).map_err(|e| e.to_string())?;
             // 普通分组里若混着加密笔记（历史遗留），它们随分组进来时也一并处理掉
-            conn.execute(
+            tx.execute(
                 "UPDATE notes SET is_deleted = 1, deleted_at = ?1, category_id = NULL
                  WHERE category_id = ?2 AND COALESCE(enc_mode, 0) <> 0",
                 params![now, id],
             ).map_err(|e| e.to_string())?;
         }
     } else {
-        conn.execute(
+        tx.execute(
             "UPDATE notes SET category_id = NULL WHERE category_id = ?1",
             params![id],
         )
@@ -171,16 +174,25 @@ pub fn delete_category(
     }
 
     // 分组密钥与内存里的解锁态一起清掉（组没了，密钥留着就是孤儿）
-    conn.execute(
+    tx.execute(
         "DELETE FROM encrypted_keys WHERE scope = 'category' AND ref_id = ?1",
         params![&id],
     )
     .map_err(|e| e.to_string())?;
-    state.encryption.lock("category", &id, true);
-
-    conn.execute("DELETE FROM categories WHERE id = ?1", params![id])
+    tx.execute("DELETE FROM categories WHERE id = ?1", params![id])
         .map_err(|e| e.to_string())?;
-    drop(conn);
+    super::tags::prune_tag_links(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
+
+    for note_id in &deleted_note_ids {
+        state.encryption.lock(encryption::NOTE_SCOPE, note_id, true);
+    }
+    state.encryption.lock("category", &id, true);
+    if !candidates.is_empty() {
+        if let Err(error) = crate::attachments::purge_unreferenced_attachments(&app, &conn, &candidates) {
+            crate::log_warn!("attachment cleanup after category deletion failed: {error}");
+        }
+    }
     // 进回收站的笔记不再参与语义检索；向量缓存按库快照建，必须整表失效
     semantic::invalidate(&state.semantic);
 

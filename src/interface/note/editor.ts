@@ -92,7 +92,9 @@ export interface NoteEditorProps {
   /** 外部文件模式：关闭（回到原笔记） */
   onCloseExternal?: () => void;
   /** 把「立即写回电脑文件」的能力暴露给外部（切换/关闭文件前先 flush） */
-  onRegisterFlushExternal?: (flush: (() => void) | null) => void;
+  onRegisterFlushExternal?: (flush: (() => Promise<boolean>) | null) => void;
+  /** 退出前注册：等待当前编辑器完成保存并返回结果 */
+  onRegisterFlushAndWait?: (flush: (() => Promise<boolean>) | null) => void;
   /** 是否开启 AI 能力：关闭时，外部文件模式下显示提示 */
   enableAI?: boolean;
   /** 把编辑器的命令式动作暴露给上层（命令面板的切换视图 / 全屏 / 查找） */

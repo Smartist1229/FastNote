@@ -16,6 +16,9 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { useSyncExternalStore } from "react";
 import { t } from "@/i18n";
+import { flushAllTabEditors } from "@/features/tabs/activeEditor";
+import { flushThemeSettings } from "@/stores/themeStore";
+import { flushPendingSettings } from "@/api/settings/settings";
 import { downloadCandidates, lineName, resolveUpdateTarget } from "@/lib/updater/lines";
 import type { UpdateLineChoice, UpdateLineId, UpdateLineProbe } from "@/lib/updater/lines";
 
@@ -396,6 +399,12 @@ export const applyUpdate = async (): Promise<void> => {
   if (!version || snapshot.phase !== "ready") return;
 
   publish({ phase: "installing", error: null });
+  const [notesSaved, themeSaved] = await Promise.all([flushAllTabEditors(), flushThemeSettings()]);
+  const settingsSaved = await flushPendingSettings();
+  if (!notesSaved || !themeSaved || !settingsSaved) {
+    publish({ phase: "ready", error: t("仍有内容未保存，请重试") });
+    return;
+  }
   try {
     await invoke("install_downloaded_update", { expectedVersion: version });
   } catch (error) {

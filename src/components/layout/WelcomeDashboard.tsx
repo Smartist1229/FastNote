@@ -209,7 +209,9 @@ const RecentRow: React.FC<{ note: Note; onSelect: (note: Note) => void }> = ({ n
       <span className="mt-0.5 block truncate text-[11px] text-faint">
         {note.is_locked
           ? t("解锁后可查看内容")
-          : toSnippet(note.content, note.title) || t("暂无内容")}
+          : note.enc_mode !== 0
+            ? t("已加密")
+            : toSnippet(note.excerpt ?? "", note.title) || t("暂无内容")}
       </span>
     </span>
     <span

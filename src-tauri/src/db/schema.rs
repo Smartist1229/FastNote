@@ -31,6 +31,16 @@ pub(crate) fn init_database(conn: &Connection) -> rusqlite::Result<()> {
         [],
     )?;
 
+    // 列表 / 回收站 / 语义扫描的热路径索引：按「未删除 + 分组 / 时间」过滤与排序，
+    // 没有索引时几千篇笔记每次刷新都要全表扫。CREATE IF NOT EXISTS 每次启动都会补齐旧库。
+    for sql in [
+        "CREATE INDEX IF NOT EXISTS idx_notes_active_category ON notes(is_deleted, category_id)",
+        "CREATE INDEX IF NOT EXISTS idx_notes_active_updated ON notes(is_deleted, is_pinned DESC, updated_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_notes_trash ON notes(is_deleted, deleted_at)",
+    ] {
+        conn.execute(sql, [])?;
+    }
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS ai_providers (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

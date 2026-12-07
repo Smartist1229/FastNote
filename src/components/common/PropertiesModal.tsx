@@ -10,6 +10,7 @@ import type { AiAccessLevel } from "@/interface/ai/aiAccess";
 import { AI_ACCESS_LABELS } from "@/interface/ai/aiAccess";
 import type { PropertiesTarget } from "@/interface/app/ui";
 import * as encryptionApi from "@/api/system/encryption";
+import * as notesApi from "@/api/note/notes";
 import { Modal } from "@/components/common/Modal";
 import { Icon } from "@/components/common/Icon";
 import { AiAccessLevelSelect } from "@/components/common/AiAccessLevelSelect";
@@ -265,7 +266,34 @@ export const PropertiesModal: React.FC<{
   /**
    * 字数：列表本身就带正文，直接取，不用再按 id 读一次。
    */
-  const wordCount = note ? note.content.length : 0;
+  // 列表只带元数据：字数与历史对比都要正文，按 id 回读一次
+  const [loadedContent, setLoadedContent] = useState<string | null>(null);
+  useEffect(() => {
+    if (!note) {
+      setLoadedContent(null);
+      return;
+    }
+    if (note.is_locked) {
+      setLoadedContent(null);
+      return;
+    }
+    if (note.has_content) {
+      setLoadedContent(note.content);
+      return;
+    }
+    let alive = true;
+    void notesApi
+      .getNote(note.id)
+      .then((full) => {
+        if (alive) setLoadedContent(full.content);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [note?.id, note?.has_content, note?.is_locked, note?.content]);
+
+  const wordCount = loadedContent !== null ? loadedContent.length : 0;
 
   /** 笔记所属分组名；分组已删除时退化为占位文案，避免显示成空白 */
   const categoryName = note
@@ -921,7 +949,7 @@ export const PropertiesModal: React.FC<{
         isOpen={diffEntry != null}
         onClose={() => setDiffEntry(null)}
         entry={diffEntry}
-        currentContent={note?.content ?? ""}
+        currentContent={loadedContent ?? note?.content ?? ""}
       />
     </Modal>
   );

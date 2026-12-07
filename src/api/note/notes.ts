@@ -26,8 +26,7 @@ export const createNote = async (
 /**
  * 查询笔记列表（get_notes）。categoryId 为 null 查全部分组；
  * sortBy 支持 created_at/updated_at/title，其它值按 updated_at；sortOrder 仅 "asc" 生效。
- * 置顶笔记恒在最前；返回不含回收站内的笔记，且始终带正文——
- * AI 读取未打开的笔记依赖它，不能在这里裁掉 content。
+ * 置顶笔记恒在最前；返回不含回收站内的笔记，只带元数据与 excerpt，不下载正文。
  */
 export const getNotes = async (
   categoryId: string | null,
@@ -35,6 +34,20 @@ export const getNotes = async (
   sortOrder: string,
 ): Promise<Note[]> => {
   return await invoke('get_notes', { categoryId, sortBy, sortOrder });
+};
+
+/**
+ * 查询笔记列表（含正文，get_notes_with_content）。
+ *
+ * 只给确实要扫全文的调用方：AI 搜索工具、本地搜索语料。
+ * 普通列表请用 getNotes，否则等于把整库正文重新搬进内存。
+ */
+export const getNotesWithContent = async (
+  categoryId: string | null,
+  sortBy: string,
+  sortOrder: string,
+): Promise<Note[]> => {
+  return await invoke('get_notes_with_content', { categoryId, sortBy, sortOrder });
 };
 
 /** 读取单条笔记（get_note），返回带正文的完整 Note；不存在时 reject */

@@ -43,10 +43,13 @@ pub(crate) fn load_note_row(conn: &Connection, id: &str) -> Result<NoteRow, Stri
 
 impl NoteRow {
     pub(crate) fn into_note(self, title: String, content: String, is_locked: bool, hint: Option<String>) -> Note {
+        let excerpt = content.chars().take(180).collect();
         Note {
             id: self.id,
             title,
             content,
+            excerpt,
+            has_content: true,
             category_id: self.category_id,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -164,6 +167,7 @@ pub(crate) fn apply_lock_state(
         ) {
             Ok((title, content)) => {
                 note.title = title;
+                note.excerpt = content.chars().take(180).collect();
                 note.content = content;
                 note.is_locked = false;
             }
@@ -173,7 +177,54 @@ pub(crate) fn apply_lock_state(
                     note.title.clear();
                 }
                 note.content.clear();
+                note.excerpt.clear();
                 note.is_locked = true;
+            }
+        }
+    }
+}
+
+/// 元数据列表（正文未下发）的锁定态：不解密正文，只看内存里有没有对应密钥。
+/// 用于列表接口——密文不是明文，列表也不该为了一个锁标记把整库正文解一遍。
+pub(crate) fn apply_metadata_lock_state(
+    conn: &Connection,
+    state: &EncryptionState,
+    notes: &mut [Note],
+) {
+    for note in notes.iter_mut() {
+        note.content.clear();
+        if note.enc_mode == 0 {
+            // 明文笔记的 excerpt 由 SQL 直接截取，保留不动
+            note.is_locked = false;
+            note.enc_hint = None;
+            continue;
+        }
+        note.excerpt.clear();
+        let (meta_scope, meta_id) = if note.enc_mode == 2 {
+            match &note.category_id {
+                Some(category) => (CAT_SCOPE, category.clone()),
+                None => (NOTE_SCOPE, note.id.clone()),
+            }
+        } else {
+            (NOTE_SCOPE, note.id.clone())
+        };
+        note.enc_hint = load_meta(conn, meta_scope, &meta_id)
+            .ok()
+            .flatten()
+            .and_then(|m| m.hint);
+        match state.get_key(meta_scope, &meta_id) {
+            Some(dek) => {
+                note.is_locked = false;
+                // 早期版本加密过标题：只解标题（很便宜），正文照样不下发
+                if crypto::is_encrypted(&note.title) {
+                    note.title = open_title_legacy(&dek, &note.id, &note.title).unwrap_or_default();
+                }
+            }
+            None => {
+                note.is_locked = true;
+                if crypto::is_encrypted(&note.title) {
+                    note.title.clear();
+                }
             }
         }
     }
@@ -214,15 +265,6 @@ pub(crate) fn category_is_encrypted(conn: &Connection, id: &str) -> Result<bool,
         |row| Ok(row.get::<_, i64>(0)? != 0),
     )
     .map_err(|_| "分组不存在".to_string())
-}
-
-pub(crate) fn cleanup_note_key(conn: &Connection, note_id: &str) -> Result<(), String> {
-    conn.execute(
-        "DELETE FROM encrypted_keys WHERE scope = 'note' AND ref_id = ?1",
-        params![note_id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 /// 加密笔记的标签快照（只读虚拟标签）；锁定时返回空。
@@ -524,6 +566,8 @@ pub fn encrypt_note(
         id: row.id,
         title: row.title,
         content: String::new(),
+        excerpt: String::new(),
+        has_content: true,
         category_id: row.category_id,
         created_at: row.created_at,
         updated_at: row.updated_at,

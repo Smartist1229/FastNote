@@ -31,6 +31,7 @@ import { pluginContributions, usePluginContributions, type PluginEditorToolbarEn
 import { pluginHost } from "@/plugins/host";
 import type { EditorToolbarContext } from "@/plugins/types";
 import { setPlainKeyInEditable } from "@/features/shortcuts/runtime";
+import { trackTabWrite } from "@/features/tabs/activeEditor";
 
 /** 按需加载：编辑器带解析器与样式，首屏不必打包进来 */
 const MarkdownEditor = lazy(() =>
@@ -63,6 +64,8 @@ const countContent = (text: string): { chars: number; lines: number } => ({
   lines: text ? text.split("\n").length : 0,
 });
 
+const RETRY_DELAYS_MS = [2000, 5000, 15000];
+
 export const NoteEditor: React.FC<NoteEditorProps> = ({
   note,
   editable = true,
@@ -85,6 +88,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   onSaveExternalToNote,
   onCloseExternal,
   onRegisterFlushExternal,
+  onRegisterFlushAndWait,
   onRegisterActions,
   enableAI,
 }) => {
@@ -151,6 +155,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   );
   /** 防抖计时器 id；切笔记时清掉，防止把旧笔记内容写进新笔记 */
   const saveTimerRef = useRef<number | null>(null);
+  /** 保存失败后的自动重试：2s、5s、15s，之后保留手动重试 */
+  const retryTimerRef = useRef<number | null>(null);
+  const retryAttemptRef = useRef(0);
+  const saveNowRef = useRef<() => Promise<boolean>>(async () => true);
   const currentNoteIdRef = useRef<string | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   /** 外部文件写回失败标记：顶部提示条显示「保存失败」 */
@@ -340,7 +348,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       const saved = await onSaveRef.current(noteId, snapshot.title, snapshot.content, snapshot.categoryId);
       if (!saved) throw new Error("save failed");
     };
-    void write().then(
+    const task = write();
+    trackTabWrite(task);
+    void task.then(
       () => {
         // 期间又排了更新的快照就留着它，别把新的删掉
         if (pending.get(noteId) === snapshot) pending.delete(noteId);
@@ -365,6 +375,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
+      }
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
       }
       flushRef.current(currentNoteIdRef.current);
     },
@@ -444,6 +458,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           window.clearTimeout(saveTimerRef.current);
           saveTimerRef.current = null;
         }
+        if (retryTimerRef.current !== null) {
+          window.clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = null;
+        }
+        retryAttemptRef.current = 0;
         /*
          * 内容更新完后 rAF refocus 到新笔记，让 selection 回到文首。
          * 注意：这会把焦点从侧栏列表上带走，所以「刚从列表点开」的那一下要由
@@ -515,15 +534,25 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     }
   }, [isActive]);
 
+  const scheduleRetry = useCallback(() => {
+    if (retryAttemptRef.current >= RETRY_DELAYS_MS.length) return;
+    const delay = RETRY_DELAYS_MS[retryAttemptRef.current++];
+    if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = window.setTimeout(() => {
+      retryTimerRef.current = null;
+      void saveNowRef.current();
+    }, delay);
+  }, []);
+
   /**
    * 立即落盘，两条分支：
    * - 电脑文件：写回原文件，失败置 saveError 由顶部提示条展示；
    * - 普通笔记：onSave 写库，保存期间切换了笔记就收手，由末尾重新触发一次针对新笔记的保存。
    * 用 do/while + hasPendingSave 串行化，避免慢写入期间的新改动被后一次保存覆盖。
    */
-  const saveNow = useCallback(async () => {
+  const saveNow = useCallback(async (): Promise<boolean> => {
     // 临时预览（AI 回复）永不落库
-    if (isTemporaryRef.current) return;
+    if (isTemporaryRef.current) return true;
     // 外部文件模式：把内容写回电脑上的原文件，不落库
     if (isExternalRef.current) {
       if (saveTimerRef.current !== null) {
@@ -532,11 +561,12 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       }
       if (isSavingRef.current) {
         hasPendingSaveRef.current = true;
-        return;
+        return false;
       }
-      if (!hasUnsavedChangesRef.current) return;
+      if (!hasUnsavedChangesRef.current) return true;
       isSavingRef.current = true;
       setSaveError(false);
+      let succeeded = true;
       try {
         do {
           hasPendingSaveRef.current = false;
@@ -546,30 +576,38 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           if (latestContentRef.current !== savedContent) hasPendingSaveRef.current = true;
           if (!hasPendingSaveRef.current) {
             hasUnsavedChangesRef.current = false;
+            retryAttemptRef.current = 0;
+            if (retryTimerRef.current !== null) {
+              window.clearTimeout(retryTimerRef.current);
+              retryTimerRef.current = null;
+            }
             setLastSavedAt(new Date().toISOString());
             setSaveError(false);
           }
         } while (hasPendingSaveRef.current);
       } catch (error) {
+        succeeded = false;
         console.error("写入电脑文件失败:", error);
         setSaveError(true);
+        scheduleRetry();
       } finally {
         isSavingRef.current = false;
       }
-      return;
+      return succeeded;
     }
     const savingNoteId = currentNoteIdRef.current;
-    if (!savingNoteId || !hasUnsavedChangesRef.current) return;
+    if (!savingNoteId || !hasUnsavedChangesRef.current) return true;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     if (isSavingRef.current) {
       hasPendingSaveRef.current = true;
-      return;
+      return false;
     }
     isSavingRef.current = true;
     setSaveError(false);
+    let succeeded = true;
     try {
       do {
         hasPendingSaveRef.current = false;
@@ -592,6 +630,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         }
         if (!hasPendingSaveRef.current) {
           hasUnsavedChangesRef.current = false;
+          retryAttemptRef.current = 0;
+          if (retryTimerRef.current !== null) {
+            window.clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = null;
+          }
           pendingWritesRef.current.delete(savingNoteId);
           const savedAt = new Date().toISOString();
           setLastSavedAt(savedAt);
@@ -603,8 +646,13 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         }
       } while (hasPendingSaveRef.current && currentNoteIdRef.current === savingNoteId);
     } catch (error) {
-      hasUnsavedChangesRef.current = true;
-      setSaveError(true);
+      succeeded = false;
+      // 旧标签的写入在切换后才失败，不能把错误状态和重试挂到当前笔记上
+      if (currentNoteIdRef.current === savingNoteId) {
+        hasUnsavedChangesRef.current = true;
+        setSaveError(true);
+        scheduleRetry();
+      }
       console.error("保存笔记失败:", error);
     } finally {
       isSavingRef.current = false;
@@ -612,12 +660,35 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     if (hasPendingSaveRef.current && currentNoteIdRef.current !== savingNoteId) {
       void saveNow();
     }
-  }, [onSave]);
+    return succeeded;
+  }, [onSave, scheduleRetry]);
+  saveNowRef.current = saveNow;
+
+  /** 退出前等待正在进行的写入，并补存最后一次防抖窗口内的修改 */
+  const flushAndWait = useCallback(async (): Promise<boolean> => {
+    const deadline = Date.now() + 15000;
+    while (isSavingRef.current && Date.now() < deadline) {
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+    }
+    if (isSavingRef.current) return false;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!hasUnsavedChangesRef.current) return true;
+    return saveNow();
+  }, [saveNow]);
+
+  useEffect(() => {
+    onRegisterFlushAndWait?.(() => flushAndWait());
+    return () => onRegisterFlushAndWait?.(null);
+  }, [flushAndWait, onRegisterFlushAndWait]);
 
   /** 把「立即写回电脑文件」交给外部（切换/关闭文件前 flush） */
   useEffect(() => {
     onRegisterFlushExternal?.(() => {
-      if (isExternalRef.current && hasUnsavedChangesRef.current) void saveNow();
+      if (isExternalRef.current && hasUnsavedChangesRef.current) return saveNow();
+      return Promise.resolve(true);
     });
     return () => onRegisterFlushExternal?.(null);
   }, [onRegisterFlushExternal, saveNow]);
@@ -625,6 +696,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   /** 500ms 防抖：连续输入只在停手后落盘一次，重排计时器保证以最后一次输入为准 */
   const scheduleSave = useCallback(() => {
     hasUnsavedChangesRef.current = true;
+    retryAttemptRef.current = 0;
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
     }

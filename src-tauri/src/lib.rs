@@ -1,8 +1,9 @@
 use ring::rand::{SystemRandom, SecureRandom};
 use rusqlite::{params, Connection};
 use sha2::{Sha256, Digest};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 mod attachments;
 mod autostart;
@@ -43,6 +44,41 @@ pub(crate) use commands::webview_cache::*;
 pub(crate) use plugins::*;
 // 图片附件：命令与协议 handler 都从这里进
 pub(crate) use attachments::{get_attachment_meta, attachments_usage, gc_attachments, save_attachment};
+
+static EXIT_REQUEST_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// 真正退出前先让前端冲刷所有编辑器；窗口隐藏在托盘时先唤出，失败确认框才可见。
+pub(crate) fn request_app_exit(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        app.exit(0);
+        return;
+    };
+    let generation = EXIT_REQUEST_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    let _ = window.emit("fastnote://app-exit-requested", ());
+
+    // 前端未加载或崩溃时无人应答，不能让关闭按钮彻底失效；前端接收后会清除该标记。
+    let fallback = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(15));
+        if EXIT_REQUEST_GENERATION
+            .compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            fallback.exit(0);
+        }
+    });
+}
+
+pub(crate) fn acknowledge_app_exit() {
+    EXIT_REQUEST_GENERATION.store(0, Ordering::SeqCst);
+}
+
+pub(crate) fn clear_exit_request() {
+    EXIT_REQUEST_GENERATION.store(0, Ordering::SeqCst);
+}
 
 struct AppState {
     conn: Mutex<Connection>,
@@ -99,6 +135,12 @@ pub(crate) fn map_row_to_note(row: &rusqlite::Row) -> Result<Note, rusqlite::Err
         id: row.get(0)?,
         title: row.get(1)?,
         content: row.get(2)?,
+        // 列表查询会把正文置空、只带 excerpt；按 id 取单篇时两条路径都可能出现
+        excerpt: match row.as_ref().column_index("excerpt") {
+            Ok(_) => row.get("excerpt")?,
+            Err(_) => String::new(),
+        },
+        has_content: false,
         category_id: row.get(3)?,
         created_at: row.get(4)?,
         updated_at: row.get(5)?,
@@ -387,6 +429,7 @@ pub fn run() {
             delete_category,
             create_note,
             get_notes,
+            get_notes_with_content,
             get_note,
             rename_note,
             update_note,
@@ -479,6 +522,9 @@ pub fn run() {
             read_text_file,
             write_text_file,
             get_system_locale,
+            ack_app_exit,
+            cancel_app_exit,
+            finish_app_exit,
             set_app_locale,
             set_tray_enabled,
             set_autostart_enabled,
@@ -739,7 +785,8 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 } else {
-                    app.exit(0);
+                    api.prevent_close();
+                    request_app_exit(app);
                 }
             }
         })
