@@ -33,5 +33,7 @@ export const useAttachmentImages = (content: string) => {
   }, [content]);
 
   // version 只用来换函数身份：缓存变了要让预览重渲染一次；函数体本身是纯查表
+  // version 必须在依赖里，移除就不会触发重渲染
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => resolveImageSource, [version]);
 };

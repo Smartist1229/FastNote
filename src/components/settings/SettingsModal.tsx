@@ -158,7 +158,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   /* 插件贡献的设置分区：门面订阅注册表版本，插件启停 / 重激活时自动刷新目录 */
   const contributions = usePluginContributions();
-  const pluginSections = useMemo(() => contributions.settingsSections(), [contributions.version]);
+  const pluginSections = useMemo(() => contributions.settingsSections(), [contributions]);
   /** 插件实例的图标 URL（dirName → iconUrl）；设置分区用 dirName 作为插件 id */
   const pluginEntries = useSyncExternalStore(pluginHost.subscribe, pluginHost.snapshot);
   const pluginIconUrlByDir = useMemo(() => {

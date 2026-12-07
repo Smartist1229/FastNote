@@ -714,6 +714,8 @@ const ToolbarImpl = ({
   const tailItems = visibleItems.slice(tailStart);
 
   /** 每次渲染后量一次是否溢出：内容增减、紧凑模式、显示文字标签都会改变它 */
+  // 必须每次渲染都量，补依赖反而会漏掉布局变化
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const element = wrapper.current;
     if (!element) return;

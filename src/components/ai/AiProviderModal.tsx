@@ -113,7 +113,7 @@ export const AiProviderSettings: React.FC<AiProviderModalProps> = ({
    * 插件启停时这里自动重读。
    */
   const contributions = usePluginContributions();
-  const pluginProviders = useMemo(() => contributions.aiProviders(), [contributions.version]);
+  const pluginProviders = useMemo(() => contributions.aiProviders(), [contributions]);
   /** 选中插件模板时的 API Key 获取提示（作为输入框 placeholder） */
   const [apiKeyHint, setApiKeyHint] = useState("");
 

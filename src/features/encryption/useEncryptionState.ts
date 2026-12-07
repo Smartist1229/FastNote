@@ -166,7 +166,7 @@ export function useEncryptionState({
     } catch {
       // 锁定失败只影响下一次打开时是否要再输密码，不打断当前交互
     }
-  }, [setNotes, setCategories]);
+  }, [setNotes, setCategories, selectedNoteRef, setSelectedNote]);
 
   const handleRootSetup = async (password: string) => {
     const result = await encryptionApi.setRootPassword(password);
@@ -410,7 +410,19 @@ export function useEncryptionState({
         "success",
       );
     },
-    [hasUnlockedEncryption, categories, autoLockMinutes, showToast, t, setNotes, setCategories],
+    [
+      hasUnlockedEncryption,
+      categories,
+      autoLockMinutes,
+      showToast,
+      t,
+      setNotes,
+      setCategories,
+      setExpandedDrawer,
+      pendingUnlockNoteRef,
+      selectedNoteRef,
+      setSelectedNote,
+    ],
   );
 
   // 空闲自动锁定（设置为 0 时 hook 内部不挂计时器）；

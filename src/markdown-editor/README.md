@@ -177,7 +177,7 @@ export const Demo = () => {
 | `allowHtml` | `boolean` | `true` | 允许 HTML |
 | `breaks` | `boolean` | `false` | 单换行即换行（GFM breaks），开启时停用 Setext |
 | `setext` | `boolean` | `true` | Setext 标题；`breaks` 开启时不生效 |
-| `sanitizeHtml` | `boolean` | `true` | 基础净化（去 `script` / `on*` / `javascript:`） |
+| `sanitizeHtml` | `boolean` | `true` | 白名单净化（标签 / 属性 / 链接协议） |
 | `linkTarget` | `"_blank" \| "_self"` | `"_blank"` | |
 | `emptyText` | `string` | `""` | 空文档文案 |
 | `showFrontmatter` | `boolean` | `true` | front matter 卡片 |

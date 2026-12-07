@@ -501,6 +501,8 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({ isOpen, noteTitle, not
     resetToLatest();
     loadProviders();
     loadSessions();
+    // 四个回调都定义在本 effect 之后，写进依赖数组会在渲染期触发 TDZ
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
   // 监听面板父容器（主内容区）的实际宽度：窗口缩放、侧栏折叠、全屏切换等任何布局变化都会触发重算
   useLayoutEffect(() => {
@@ -793,6 +795,8 @@ export const AIChatPanel: React.FC<AIChatPanelProps> = ({ isOpen, noteTitle, not
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, []);
 
+  // loadSessionMessages 定义在本 effect 之后，纳入依赖会触发 TDZ
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (sessions.length > 0 && !activeSessionId) { setActiveSessionId(sessions[0].id); loadSessionMessages(sessions[0].id); } }, [sessions]);
   useEffect(() => { isSendingRef.current = isSending; }, [isSending]);
   // 下拉候选 = 设置里勾选的模型（不再每次拉取全部模型）

@@ -176,14 +176,15 @@ export function useSettingsState({ confirm, runtime }: UseSettingsStateParams) {
    * 「开机后最小化到托盘」不进快捷方式，因此切换它不会重写快捷方式。
    */
   const prevAutostartRef = useRef<boolean | null>(null);
+  const autostartSetting = appSettings.general.autostart;
   useEffect(() => {
     if (!appSettingsLoaded) return;
-    const { autostart } = appSettings.general;
+    const autostart = autostartSetting;
     const prev = prevAutostartRef.current;
     prevAutostartRef.current = autostart;
     if (prev === null || prev === autostart) return;
     settingsApi.setAutostart(autostart);
-  }, [appSettingsLoaded, appSettings.general.autostart]);
+  }, [appSettingsLoaded, autostartSetting]);
 
   /**
    * 语义索引状态：只影响「索引构建中」提示，因此不必轮询。

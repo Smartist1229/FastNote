@@ -467,7 +467,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           .finally(() => setTagLoading(false));
       }
     },
-    [onClose, onLoadTagNotes, onOpenNote, tokenQuery],
+    [onClose, onCommandRun, onLoadTagNotes, onOpenNote, tokenQuery],
   );
 
   const rowOf = (selectableIndex: number): Row | undefined => {

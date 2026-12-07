@@ -226,6 +226,14 @@ export const PropertiesModal: React.FC<{
       : virtualGroup
         ? `group-${virtualGroup.name}`
         : "";
+  // 把易变对象拆成稳定原始值做依赖，避免父组件每次传新对象引发多余请求
+  const noteId = note?.id ?? null;
+  const noteEncMode = note?.enc_mode ?? 0;
+  const noteHasContent = note?.has_content ?? false;
+  const noteIsLocked = note?.is_locked ?? false;
+  const noteContent = note?.content ?? "";
+  const categoryId = category?.id ?? null;
+  const categoryEncrypted = category?.is_encrypted === true;
   // 用身份字符串而非对象引用做依赖：父组件每次渲染都可能传新对象，按引用比较会误伤正在输入的草稿
   useEffect(() => {
     setEditing(null);
@@ -245,8 +253,8 @@ export const PropertiesModal: React.FC<{
    */
   const [rootWrapped, setRootWrapped] = useState<boolean | null>(null);
   useEffect(() => {
-    const scope = note && note.enc_mode !== 0 ? "note" : category?.is_encrypted ? "category" : null;
-    const id = note?.id ?? category?.id ?? null;
+    const scope = noteEncMode !== 0 ? "note" : categoryEncrypted ? "category" : null;
+    const id = noteId ?? categoryId;
     setRootWrapped(null);
     if (!scope || id === null) return;
     let cancelled = false;
@@ -261,7 +269,7 @@ export const PropertiesModal: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [targetKey, note?.enc_mode, category?.is_encrypted]);
+  }, [noteId, noteEncMode, categoryId, categoryEncrypted]);
 
   /**
    * 字数：列表本身就带正文，直接取，不用再按 id 读一次。
@@ -269,21 +277,21 @@ export const PropertiesModal: React.FC<{
   // 列表只带元数据：字数与历史对比都要正文，按 id 回读一次
   const [loadedContent, setLoadedContent] = useState<string | null>(null);
   useEffect(() => {
-    if (!note) {
+    if (noteId === null) {
       setLoadedContent(null);
       return;
     }
-    if (note.is_locked) {
+    if (noteIsLocked) {
       setLoadedContent(null);
       return;
     }
-    if (note.has_content) {
-      setLoadedContent(note.content);
+    if (noteHasContent) {
+      setLoadedContent(noteContent);
       return;
     }
     let alive = true;
     void notesApi
-      .getNote(note.id)
+      .getNote(noteId)
       .then((full) => {
         if (alive) setLoadedContent(full.content);
       })
@@ -291,7 +299,7 @@ export const PropertiesModal: React.FC<{
     return () => {
       alive = false;
     };
-  }, [note?.id, note?.has_content, note?.is_locked, note?.content]);
+  }, [noteId, noteHasContent, noteIsLocked, noteContent]);
 
   const wordCount = loadedContent !== null ? loadedContent.length : 0;
 

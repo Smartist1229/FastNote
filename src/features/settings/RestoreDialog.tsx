@@ -150,8 +150,8 @@ export const RestoreDialog: React.FC<RestoreDialogProps> = ({
     };
   }, [isOpen, path, format]);
 
-  const allGroups = preflight?.groups ?? [];
-  const allNotes = preflight?.noteList ?? [];
+  const allGroups = useMemo(() => preflight?.groups ?? [], [preflight]);
+  const allNotes = useMemo(() => preflight?.noteList ?? [], [preflight]);
   const allGroupsSelected =
     allGroups.length > 0 && allGroups.every((g) => groupIds.includes(g.id));
 

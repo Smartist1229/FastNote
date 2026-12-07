@@ -141,13 +141,15 @@ function AppContent() {
       disposed = true;
       unlisten?.();
     };
+    // notes 在本 effect 之后才声明，纳入依赖会在渲染期触发 TDZ
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [confirm, t]);
 
   /** 插件宿主：桥接 toast 并初始化（init 幂等，StrictMode 双调用安全） */
   useEffect(() => {
     pluginHost.setToastDispatcher((message, type) => showToast(message, type));
     void pluginHost.init();
-  }, []);
+  }, [showToast]);
 
   /**
    * 上次启动时数据库损坏被重建过 → 提示一次（后端取走即清空，不会反复弹）。
@@ -252,6 +254,8 @@ function AppContent() {
     pendingUnlockNoteRef,
     restoreEnabled: settings.appSettings.layout.restoreTabs,
   });
+  const syncNotes = tabs.syncNotes;
+  const restoreTabs = tabs.restoreTabs;
   const notes = useNotesState({
     setCategories: categories.setCategories,
     categoriesRef: categories.categoriesRef,
@@ -286,14 +290,14 @@ function AppContent() {
    */
   useEffect(() => {
     if (!notes.dataLoaded) return;
-    tabs.syncNotes(notes.notes);
-  }, [notes.notes, notes.dataLoaded, tabs.syncNotes]);
+    syncNotes(notes.notes);
+  }, [notes.notes, notes.dataLoaded, syncNotes]);
 
   /** 首次加载完成后恢复上次的标签（设置「启动时恢复标签」打开时才恢复） */
   useEffect(() => {
     if (!notes.dataLoaded || !settings.appSettingsLoaded) return;
-    tabs.restoreTabs(notes.notes);
-  }, [notes.dataLoaded, notes.notes, settings.appSettingsLoaded, tabs.restoreTabs]);
+    restoreTabs(notes.notes);
+  }, [notes.dataLoaded, notes.notes, settings.appSettingsLoaded, restoreTabs]);
 
   // 插件的 ctx.notes.getCurrent()：只暴露真实笔记（电脑文件 / AI 预览 / 未选中一律 null）
   useEffect(() => {
@@ -488,7 +492,7 @@ function AppContent() {
       if (!created || title?.trim()) return;
       setPendingRename({ kind: "note", note: created });
     },
-    [notes.handleCreateNote, notes.searchQuery, notes.setSearchQuery, sidebarView],
+    [notes, sidebarView],
   );
 
   /**
@@ -501,7 +505,7 @@ function AppContent() {
     const created = await categories.handleCreateCategory();
     if (!created) return;
     setPendingRename({ kind: "category", category: created });
-  }, [categories.handleCreateCategory, notes.searchQuery, notes.setSearchQuery, sidebarView]);
+  }, [categories, notes, sidebarView]);
 
   /** 命令面板 create_category：给了名字就直接建，没给就走上面那条自动命名 + 改名 */
   const handleCreateCategoryNamed = useCallback(
@@ -512,7 +516,7 @@ function AppContent() {
       if (sidebarView !== "groups") setSidebarView("groups");
       setPendingRename({ kind: "category", category: created });
     },
-    [categories.handleCreateCategoryNamed, notes.searchQuery, notes.setSearchQuery, sidebarView],
+    [categories, notes, sidebarView],
   );
 
   /**
@@ -526,7 +530,7 @@ function AppContent() {
       if (sidebarView !== "groups") setSidebarView("groups");
       return notes.handleMoveNoteToCategory(note, categoryId);
     },
-    [notes.handleMoveNoteToCategory, sidebarView],
+    [notes, sidebarView],
   );
 
   /**

@@ -131,7 +131,7 @@ export const settingsExtraMessages: Record<string, string> = {
   "允许 HTML 标签": "Allow HTML tags",
   "预览时按 HTML 渲染；关闭后原样显示为文本（更安全）。": "Render HTML in the preview. Disable to display it as plain text for greater safety.",
   "净化 HTML": "Sanitize HTML",
-  "渲染前去掉 script、on* 事件与 javascript: 链接，保留其余标签。": "Remove scripts, on* event handlers, and javascript: links before rendering; preserve other tags.",
+  "按白名单保留标签与链接协议。": "Keep only whitelisted tags and URL schemes.",
   "显示文档属性": "Show document properties",
   "把 Markdown 顶部的 front matter 渲染成一张属性卡。": "Render Markdown front matter as a properties card.",
   "显示脚注区": "Show footnotes",

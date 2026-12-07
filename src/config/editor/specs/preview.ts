@@ -245,7 +245,7 @@ export const PREVIEW_SPECS: EditorSettingSpec[] = [
     group: "预览",
     kind: "toggle",
     title: "净化 HTML",
-    desc: "渲染前去掉 script、on* 事件与 javascript: 链接，保留其余标签。",
+    desc: "按白名单保留标签与链接协议。",
     keywords: "html 净化 安全 sanitize xss script",
     hiddenWhen: (s) => !s.allowHtml,
   },

@@ -140,7 +140,7 @@ export function useNotesState({
     } catch (error) {
       console.error("Failed to load data:", error);
     }
-  }, [sortBy, sortOrder]);
+  }, [sortBy, sortOrder, setCategories, setSelectedCategoryId, setSelectedNote, selectedNoteRef]);
 
   // 订阅数据变更广播：统一触发重载
   useEffect(() => onAppEvent("fastnote-data-changed", () => { void loadData(); }), [loadData]);

@@ -328,7 +328,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
    * 普通笔记走这里）。写入排在进行中的保存之后，避免"旧内容后写"覆盖这次的新内容。
    * 只处理真实笔记：临时预览与电脑文件用伪 id 前缀（temp:/external:），本来就不落库。
    */
-  const flushPendingSave = (noteId: string | null) => {
+  const flushPendingSave = useCallback((noteId: string | null) => {
     if (noteId === null || noteId.startsWith("temp:") || noteId.startsWith("external:")) return;
     if (!hasUnsavedChangesRef.current) return;
     const snapshot = {
@@ -361,7 +361,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         showToast(t("保存失败，请重试"), "error");
       },
     );
-  };
+  }, [showToast, t]);
 
   /**
    * 卸载前补写：关闭标签会把编辑器整个卸载，`note` 变 null 的那条布局 effect 不会跑，
@@ -481,7 +481,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       latestCategoryIdRef.current = null;
       lastNoteIdRef.current = null;
     }
-  }, [note, t]);
+  }, [note, t, flushPendingSave]);
 
   /**
    * 同一篇笔记被外部改写时（如列表刷新回来的数据）同步进编辑器；
@@ -500,7 +500,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       latestContentRef.current = note.content;
       onCursorOffsetChange?.(note.content.length);
     }
-  }, [note?.title, note?.content, note?.id, onCursorOffsetChange]);
+  }, [note, note?.title, note?.content, note?.id, onCursorOffsetChange]);
 
   /**
    * 保存键（`app.save`，默认 mod+s）不再由编辑器注册：多标签下每个实例都注册会互相顶掉，

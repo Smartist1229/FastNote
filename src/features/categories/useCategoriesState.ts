@@ -181,7 +181,7 @@ export function useCategoriesState({
       else if (next === 'uncategorized' || next === 'all') setSelectedCategoryId(null);
       return next;
     });
-  }, [expandedDrawer]);
+  }, [expandedDrawer, requestUnlockRef, lockOnceUnlockedRef, setSelectedCategoryId, setExpandedDrawer]);
 
   return {
     categories,

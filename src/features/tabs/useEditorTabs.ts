@@ -155,17 +155,17 @@ export function useEditorTabs({
   /* ---------------- 副作用：切走 / 关闭时的 flush 与锁回 ---------------- */
 
   /** 外部文件标签在被切走/关闭前先写回，否则丢最后一次防抖编辑 */
-  const flushTab = (tab: EditorTab | null): void => {
+  const flushTab = useCallback((tab: EditorTab | null): void => {
     if (tab?.kind !== "external") return;
     const task = tabFlush(tab.key)?.();
     if (task) trackTabWrite(task);
-  };
+  }, []);
 
   /**
    * 离开一篇加密笔记（切标签或关标签）：按原语义锁回，并把它（或它所在分组）的标签一并关闭。
    * `next` 是即将进入的标签，用来判断分组加密是否还需要保持解锁。
    */
-  const lockOnLeave = (leaving: NoteTab, next: EditorTab | null): string[] => {
+  const lockOnLeave = useCallback((leaving: NoteTab, next: EditorTab | null): string[] => {
     const note = leaving.note;
     if (note.enc_mode === 1) {
       void lockOnceUnlockedRef.current("note", note.id);
@@ -182,7 +182,7 @@ export function useEditorTabs({
         .map((tab) => tab.key);
     }
     return [];
-  };
+  }, [lockOnceUnlockedRef]);
 
   const closeKeys = useCallback((keys: string[]) => {
     if (keys.length === 0) return;
@@ -194,7 +194,7 @@ export function useEditorTabs({
    * 切换前的准备：返回 false 表示这次切换被拦下了（目标笔记要先解锁）。
    * 顺序按「先保住旧内容、再判断新目标」：旧的外部文件先 flush，旧的加密笔记后锁回。
    */
-  const prepareSwitch = (next: EditorTab): boolean => {
+  const prepareSwitch = useCallback((next: EditorTab): boolean => {
     const prev = stateRef.current;
     const leaving = tabByKey(prev, prev.activeKey);
     if (leaving?.key === next.key) return false;
@@ -219,14 +219,14 @@ export function useEditorTabs({
       closeKeys(lockOnLeave(leaving, next));
     }
     return true;
-  };
+  }, [closeKeys, flushTab, lockOnLeave, notesRef, pendingUnlockNoteRef, requestUnlockRef]);
 
   /* ---------------- 打开 / 激活 / 关闭 ---------------- */
 
   /** 记住这篇笔记是「这次会话打开的」：与最新历史相同时后端会跳过，反复点不会堆版本 */
-  const snapshotSession = (noteId: string) => {
+  const snapshotSession = useCallback((noteId: string) => {
     void notesApi.snapshotNoteSession(noteId).catch(() => {});
-  };
+  }, []);
 
   /**
    * 打开笔记（侧栏单击、命令面板、AI selectNote 都走这里）。
@@ -288,7 +288,15 @@ export function useEditorTabs({
     setExpandedDrawer(note.category_id === null ? "uncategorized" : note.category_id);
     flashFocusRef.current(note.id);
     snapshotSession(note.id);
-  }, [closeKeys, setSelectedCategoryId, setExpandedDrawer]);
+  }, [
+    pendingUnlockNoteRef,
+    prepareSwitch,
+    requestUnlockRef,
+    flashFocusRef,
+    setSelectedCategoryId,
+    setExpandedDrawer,
+    snapshotSession,
+  ]);
 
   const openNoteResolvedRef = useRef(openNoteResolved);
   openNoteResolvedRef.current = openNoteResolved;
@@ -337,7 +345,7 @@ export function useEditorTabs({
     setState((prev) => (prev.tabs.some((tab) => tab.key === key) ? { ...prev, activeKey: key } : prev));
     const note = tabNote(target);
     if (note) snapshotSession(note.id);
-  }, [closeKeys]);
+  }, [prepareSwitch, snapshotSession]);
 
   /**
    * 按标签栏顺序循环切换（Ctrl+Tab / Ctrl+Shift+Tab）：到两端回绕。
@@ -374,7 +382,7 @@ export function useEditorTabs({
     }
     setState((current) => removeTab(current, key));
     dropTabEditor(key);
-  }, [closeKeys]);
+  }, [closeKeys, flushTab, lockOnLeave]);
 
   /**
    * 批量关闭（关闭其他 / 左侧 / 右侧 / 全部）的公共实现。
@@ -413,7 +421,7 @@ export function useEditorTabs({
 
     setState({ tabs: survivors, activeKey: nextActiveKey });
     closing.forEach(dropTabEditor);
-  }, [closeKeys]);
+  }, [flushTab, lockOnceUnlockedRef]);
 
   /**
    * 拖拽排序：把 fromKey 挪到第 insertAt 项**之前**（插入缝语义，0..len）。
@@ -475,7 +483,7 @@ export function useEditorTabs({
       }
       return { tabs: [...prev.tabs, tab], activeKey: nextActive };
     });
-  }, [closeKeys]);
+  }, [prepareSwitch]);
 
   /**
    * 打开 AI 回复预览：每次都新开一个标签（内容各不相同，没有可去重的身份）。
@@ -493,7 +501,7 @@ export function useEditorTabs({
     };
     prepareSwitch(tab);
     setState((prev) => ({ tabs: [...prev.tabs, tab], activeKey: tab.key }));
-  }, [closeKeys]);
+  }, [prepareSwitch]);
 
   /** 打开历史版本预览（属性窗「预览」）：同一版本只开一个标签 */
   const openHistoryTab = useCallback((entry: NoteHistoryEntry) => {
@@ -512,7 +520,7 @@ export function useEditorTabs({
       }
       return { tabs: [...prev.tabs, tab], activeKey: tab.key };
     });
-  }, [closeKeys]);
+  }, [prepareSwitch]);
 
   /** 关闭当前标签（编辑器标题栏的关闭按钮用；语义与点标签上的 × 相同） */
   const closeActiveTab = useCallback(() => {

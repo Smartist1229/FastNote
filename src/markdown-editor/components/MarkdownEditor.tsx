@@ -408,7 +408,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
 
   const baseConfig = useMemo(
     () => resolveConfig(configPatch as DeepPartial<MarkdownEditorConfig>),
-    [configPatch, configPatch?.locale],
+    [configPatch],
   );
 
   /* ---------- 字号缩放（Ctrl/⌘ + 滚轮 / `=` / `-` / `0`） ---------- */
@@ -673,6 +673,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
       return makeSnapshot(value, parseOptions);
     }
     return debounced;
+    // composeTick 只是组合结束的触发信号，函数体不读它，但去掉会漏掉这次补解析
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [needsDoc, value, parseOptions, debounced, config.preview.debounce, composeTick, makeSnapshot]);
 
   /** 防抖落地：到点把「这一帧显示的解析结果」写进防抖状态，与渲染期解析保持同一份 */
@@ -1293,7 +1295,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
       lineCount: () => splitLines(valueRef.current).length,
       mode: config.preview.syncScrollMode,
     });
-  }, [mode, config.preview.syncScroll, config.preview.syncScrollMode]);
+  }, [mode, config.preview.syncScroll, config.preview.syncScrollMode, config.editor.fontSize, config.editor.lineHeight]);
 
   /*
    * 预览区的查找高亮：只在阅读视图铺。
@@ -1677,7 +1679,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
       return;
     }
     setMatchIndex(index);
-  }, []);
+  }, [clampIndex]);
 
   const goNext = useCallback(() => {
     const list = matchesRef.current;
@@ -1766,7 +1768,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
   const runToolbarRef = useRef(runToolbar);
   runToolbarRef.current = runToolbar;
   const apiRef = useRef<MarkdownEditorInstance | null>(null);
-  const api: MarkdownEditorInstance = {
+  const api: MarkdownEditorInstance = useMemo(() => ({
     focus: () => sourceRef.current?.focus(),
     blur: () => sourceRef.current?.blur(),
     getValue: () => valueRef.current,
@@ -1802,7 +1804,22 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
     toggleOutline,
     openSearch,
     closeSearch,
-  };
+  }), [
+    isControlled,
+    onChange,
+    insertMarkdown,
+    getTargetHandle,
+    updateSelection,
+    parseOptions,
+    changeMode,
+    undo,
+    redo,
+    scrollToLine,
+    toggleFullscreen,
+    toggleOutline,
+    openSearch,
+    closeSearch,
+  ]);
   apiRef.current = api;
 
   useImperativeHandle(ref, () => api, [api]);

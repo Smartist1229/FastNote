@@ -1749,7 +1749,6 @@ const SourceEditorImpl = forwardRef<SourceEditorHandle, SourceEditorProps>(
         measureUpTo,
         onSelectionChange,
         queueApply,
-        readDomSelection,
         revealOffset,
         ruler,
         sync,
