@@ -17,21 +17,15 @@
 
 import type { ParsedResponse, ToolCall } from "@/interface/ai/aiOutput";
 
-import { stripTaggedBlocks } from "./text";
+import { normalizeAiTags, stripTaggedBlocks } from "./text";
+
+export { normalizeAiTags } from "./text";
 
 /* ---------- 标签归一化 ---------- */
 
-/**
- * 归一化标签别名：thought / think / thinking → thinking，
- * tool_call / toolcall / function_call 及其复数 → tool_calls。
- * 大小写不敏感，开标签上的属性会被丢弃；后续规则只认标准写法。
- */
-export const normalizeAiTags = (text: string): string =>
-  text
-    // 思考类：<thought>/<think>/<thinking ...> → <thinking>
-    .replace(/<\/?(?:thought|think|thinking)\b[^>]*>/gi, (m) => (m.startsWith("</") ? "</thinking>" : "<thinking>"))
-    // 工具类：<tool_call>/<toolcall>/<function_call> 及其复数 → <tool_calls>
-    .replace(/<\/?(?:tool_?calls?|toolcalls?|function_?calls?)\b[^>]*>/gi, (m) => (m.startsWith("</") ? "</tool_calls>" : "<tool_calls>"));
+/* 别名归一化统一在 text.ts：thought / think / reasoning / analysis 等 → thinking，
+ * tool_call / function_call 及其复数 → tool_calls；大小写不敏感，属性会被丢弃，
+ * 非协议标签原样保留。解析前先归一化，后续规则只认标准写法。 */
 
 /* ---------- 正文提取 ---------- */
 

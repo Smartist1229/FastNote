@@ -396,8 +396,11 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
       onDrop={(event) => event.preventDefault()}
       onBeforeInput={(event) => {
         // 只许纯文本：加粗/斜体等格式化命令直接从源头挡掉
-        const type = (event.nativeEvent as InputEvent).inputType;
-        if (type.startsWith("format") || type === "insertFromDrop") event.preventDefault();
+        // React 的合成 beforeinput 在某些输入法/浏览器下拿不到 inputType，不能直接调 startsWith
+        const type = (event.nativeEvent as InputEvent | undefined)?.inputType;
+        if (typeof type === "string" && (type.startsWith("format") || type === "insertFromDrop")) {
+          event.preventDefault();
+        }
       }}
     />
   );

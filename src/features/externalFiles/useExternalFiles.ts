@@ -14,6 +14,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import * as notesApi from "@/api/note/notes";
 import { t as translateNow, useI18n } from "@/i18n";
+import { toNoteListEntry } from "@/lib/note/listEntry";
 import { useToast } from "@/components/common/Toast";
 
 export interface UseExternalFilesParams {
@@ -73,8 +74,8 @@ export function useExternalFiles({
   const handleSaveExternalToNote = async (categoryId: string | null, title: string, content: string) => {
     try {
       const note = await notesApi.createNote(title, content, categoryId, defaultNoteAiAccess);
-      // 就地更新列表与计数，避免全量读回
-      setNotes((prev) => [...prev, note]);
+      // 就地更新列表与计数，避免全量读回；列表只存元数据（完整对象留给标签）
+      setNotes((prev) => [...prev, toNoteListEntry(note)]);
       setAllNotesCount((count) => count + 1);
       setSelectedCategoryId(categoryId);
       setExpandedDrawer(categoryId === null ? 'uncategorized' : categoryId);
@@ -113,7 +114,7 @@ export function useExternalFiles({
       const file = await notesApi.readTextFile(path);
       const note = await notesApi.createNote(file.name, file.content, categoryId, defaultNoteAiAccess);
       // 同上：新建的笔记直接进内存列表，不靠一次全量刷新才看得见；提示放最后
-      setNotes((prev) => [...prev, note]);
+      setNotes((prev) => [...prev, toNoteListEntry(note)]);
       setAllNotesCount((count) => count + 1);
       setSelectedCategoryId(categoryId);
       setExpandedDrawer(categoryId);

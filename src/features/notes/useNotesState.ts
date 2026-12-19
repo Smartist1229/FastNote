@@ -6,6 +6,7 @@
  */
 import { logAction, SAVE_THROTTLE_MS } from "@/lib/app/actionLog";
 import { buildAutoTitle } from "@/lib/note/autoTitle";
+import { toNoteListEntry } from "@/lib/note/listEntry";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { Category, Note } from "@/interface/note/note";
@@ -177,7 +178,8 @@ export function useNotesState({
         defaultNoteAiAccess,
       );
       logAction("note.create", note.title);
-      setNotes((prev) => [...prev, note]);
+      // 列表只存元数据：完整对象（has_content: true）只在打开标签时用
+      setNotes((prev) => [...prev, toNoteListEntry(note)]);
       invalidateNoteCorpus();
       // 就地更新，不再 emit → loadData 全量读回：新笔记已经在内存里，
       // 重拉一遍只会让侧栏闪一下，还会把刚挂上的命名框冲掉。
@@ -202,7 +204,7 @@ export function useNotesState({
     try {
       const note = await notesApi.createNote(title, content, categoryId, defaultNoteAiAccess);
       logAction("note.save_preview", title);
-      setNotes((prev) => [...prev, note]);
+      setNotes((prev) => [...prev, toNoteListEntry(note)]);
       invalidateNoteCorpus();
       // 就地更新，避免全量读回冲掉编辑中的状态
       setAllNotesCount((count) => count + 1);

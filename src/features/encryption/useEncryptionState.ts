@@ -17,6 +17,7 @@ import type {
 import * as encryptionApi from "@/api/system/encryption";
 import * as notesApi from "@/api/note/notes";
 import { describeBackendError } from "@/lib/app/backendErrorMessage";
+import { toNoteListEntry } from "@/lib/note/listEntry";
 import { useIdleLock } from "@/hooks/useIdleLock";
 import { useI18n } from "@/i18n";
 import { useToast } from "@/components/common/Toast";
@@ -219,7 +220,7 @@ export function useEncryptionState({
     let successMessage: string;
     if (target.scope === "note") {
       const updated = await encryptionApi.encryptNote(target.id, password, hint, rootPassword);
-      setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      setNotes((prev) => prev.map((n) => (n.id === updated.id ? toNoteListEntry(updated) : n)));
       // 后端不再缓存密钥，当前正打开的就是明文副本，必须关掉
       if (selectedNoteRef.current?.id === updated.id) {
         selectedNoteRef.current = null;
@@ -257,7 +258,7 @@ export function useEncryptionState({
     if (target.permanent) {
       if (target.scope === "note") {
         const updated = await encryptionApi.decryptNote(target.id, password, useRoot);
-        setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+        setNotes((prev) => prev.map((n) => (n.id === updated.id ? toNoteListEntry(updated) : n)));
         if (selectedNoteRef.current?.id === updated.id) setSelectedNote(updated);
         // 属性窗自己持有一份笔记副本：不同步就会继续显示「锁定」入口
         setPropertiesTarget((prev) =>
@@ -285,7 +286,7 @@ export function useEncryptionState({
     } else if (target.scope === "note") {
       pendingUnlockNoteRef.current = null;
       const updated = await encryptionApi.unlockNote(target.id, password, useRoot, scope);
-      setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      setNotes((prev) => prev.map((n) => (n.id === updated.id ? toNoteListEntry(updated) : n)));
       // 解锁是从「点开笔记」触发的：解锁成功后顺势打开它
       openNote(updated);
       successMessage = t("解锁成功");

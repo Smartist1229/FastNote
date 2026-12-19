@@ -15,6 +15,7 @@ import * as notesApi from "@/api/note/notes";
 import * as tagsApi from "@/api/note/tags";
 import { useI18n } from "@/i18n";
 import { errorText } from "@/lib/app/errorText";
+import { toNoteListEntry } from "@/lib/note/listEntry";
 import { useToast } from "@/components/common/Toast";
 
 export interface UsePropertiesStateParams {
@@ -120,7 +121,7 @@ export function usePropertiesState({
       if (editingTarget) editorActionsRef.current?.discardPendingEdits();
       await saveQueueRef.current;
       const updated = await notesApi.rollbackNoteHistory(entry.id);
-      setNotes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      setNotes((prev) => prev.map((n) => (n.id === updated.id ? toNoteListEntry(updated) : n)));
       setSelectedNote((prev) => (prev && prev.id === updated.id ? updated : prev));
       setNoteHistory(await notesApi.getNoteHistory(updated.id));
       showToast(t("已回滚到所选历史版本（该版本及更新的版本已删除）"), "success");

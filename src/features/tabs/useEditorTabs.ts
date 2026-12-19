@@ -606,7 +606,7 @@ export function useEditorTabs({
     for (const tab of stateRef.current.tabs) {
       if (tab.kind !== "note") continue;
       const meta = notes.find((note) => note.id === tab.note.id);
-      if (!meta || meta.has_content || meta.is_locked) continue;
+      if (!meta || meta.is_locked) continue;
       if (meta.updated_at === tab.note.updated_at) continue;
       if (refreshingTabsRef.current.has(meta.id)) continue;
       refreshingTabsRef.current.add(meta.id);
@@ -642,13 +642,13 @@ export function useEditorTabs({
           continue;
         }
         /*
-         * 列表只带元数据：正文要沿用标签里的副本，否则每次数据刷新都会把编辑器清空。
-         * 只有明确带回正文（has_content）或笔记已锁定时，才用列表里的 content。
+         * 列表只带元数据：正文永远沿用标签里的副本（外部改动走上面按 updated_at
+         * 补拉正文那一路），否则列表项一旦残留旧正文（新建/解锁/回滚对象都曾带过
+         * has_content: true），保存后同步就会把编辑器清空。锁定了才用列表的（空）正文。
          */
-        const fresh: Note =
-          freshMeta.has_content || freshMeta.is_locked
-            ? freshMeta
-            : { ...freshMeta, content: tab.note.content };
+        const fresh: Note = freshMeta.is_locked
+          ? freshMeta
+          : { ...freshMeta, content: tab.note.content };
         if (fresh.enc_mode !== 0 && fresh.is_locked && !tab.note.is_locked) {
           // 刚刚被锁定（一键锁定 / 加密 / 切走锁回）：标签一并关掉，
           // 否则明文副本还留在隐藏的编辑器实例里，解锁语义就名存实亡了

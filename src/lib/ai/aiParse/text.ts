@@ -8,17 +8,105 @@
 import type { ToolTrace } from "@/interface/ai/aiOutput";
 import { errorText } from "@/lib/app/errorText";
 
-/* ---------- 标签剥离 ---------- */
+/* ---------- 标签归一化 ---------- */
 
 /**
- * 剥离标准 <thinking>/<tool_calls> 块，顺序即容错策略：
- *   1. 先删完整块；
+ * 各家模型常用的推理/工具标签别名（去掉 `-` `_` 并小写后比较）。
+ * 有的模型或中转服务写 ``、`<reasoning>`、`<analysis>`，不归一化就会直接露进正文。
+ */
+const THINKING_TAG_NAMES = new Set([
+  "thinking", "think", "thought", "thoughts", "reasoning", "analysis",
+  "reflection", "selfreflection", "deepthink", "deepthinking", "innerthought", "innerthoughts",
+  "thoughtprocess", "thinkingprocess", "reasoningprocess", "analysisprocess", "scratchpad", "monologue",
+]);
+const TOOL_TAG_NAMES = new Set([
+  "toolcall", "toolcalls", "functioncall", "functioncalls", "tooluse", "tooluses", "toolinvoke", "functioninvoke",
+]);
+
+/**
+ * 归一化标签别名 → 协议标准写法：推理类 → `<thinking>`，工具类 → `<tool_calls>`。
+ *
+ * 兼容标签名两侧空白、属性与自闭合写法；大小写不敏感；非协议标签原样保留。
+ * 统一在 `stripTaggedBlocks` 入口做，标题清洗等直接调用方也受益。
+ */
+const mapAliasTag = (match: string, slash: string, rawName: string): string => {
+  const key = rawName.toLowerCase().split(":").pop()!.replace(/[-_]/g, "");
+  if (THINKING_TAG_NAMES.has(key)) return slash ? "</thinking>" : "<thinking>";
+  if (TOOL_TAG_NAMES.has(key)) return slash ? "</tool_calls>" : "<tool_calls>";
+  return match;
+};
+
+/** 通道式输出（gpt-oss harmony 形态）里属于推理的 channel 名 */
+const THINK_CHANNELS = new Set(["analysis", "thought", "reasoning", "thinking"]);
+const HARMONY_CHANNEL_HEADER_RE = /<\|channel\|>([^<]*)<\|message\|>/g;
+const HARMONY_CHANNEL_END_RE = /<\|(?:end|return|start|channel)\|>/;
+
+/**
+ * 把 `<|channel|>analysis<|message|>…<|end|>` 这类通道 token 转成标准协议：
+ * 推理 channel → `<thinking>…</thinking>`，final 等其余 channel 只保留正文。
+ * 不处理的话，控制 token 被剥掉后会残留一个孤零零的 `analysis` 词。
+ */
+const normalizeChannelTokens = (text: string): string => {
+  if (!/<\|channel\|>/.test(text)) return text;
+  const out: string[] = [];
+  let pos = 0;
+  let match: RegExpExecArray | null;
+  HARMONY_CHANNEL_HEADER_RE.lastIndex = 0;
+  while ((match = HARMONY_CHANNEL_HEADER_RE.exec(text)) !== null) {
+    out.push(text.slice(pos, match.index));
+    const channel = (match[1].trim().split(/\s+/)[0] || "").toLowerCase();
+    const contentStart = HARMONY_CHANNEL_HEADER_RE.lastIndex;
+    const rest = text.slice(contentStart);
+    const endMatch = HARMONY_CHANNEL_END_RE.exec(rest);
+    const contentEnd = endMatch ? endMatch.index : rest.length;
+    const content = rest.slice(0, contentEnd);
+    const closed = contentEnd < rest.length;
+    out.push(
+      THINK_CHANNELS.has(channel)
+        ? (closed ? `<thinking>${content}</thinking>` : `<thinking>${content}`)
+        : content,
+    );
+    pos = contentStart + contentEnd;
+    HARMONY_CHANNEL_HEADER_RE.lastIndex = pos;
+  }
+  out.push(text.slice(pos));
+  // 缺 <|message|> 的畸形写法：<|channel|>analysis 直接当思考开标签
+  return out
+    .join("")
+    .replace(/<\|channel\|>\s*(?:analysis|thought|reasoning|thinking)\b/gi, "<thinking>")
+    .replace(/<\|channel\|>\s*final\b/gi, "");
+};
+
+export const normalizeAiTags = (text: string): string =>
+  normalizeChannelTokens(text || "")
+    .replace(
+      /<\s*(\/?)\s*([A-Za-z][A-Za-z0-9_:-]*)(?:\s[^<>]*?)?\s*\/?\s*>/g,
+      (match, slash: string, rawName: string) => mapAliasTag(match, slash, rawName),
+    )
+    // 特殊 token 形态：`<|think|>`、`<|reasoning|>` 等也算别名（其余控制 token 之后统一删）
+    .replace(
+      /<\|\s*(\/?)\s*([A-Za-z][A-Za-z0-9_:-]*)\s*\|>/g,
+      (match, slash: string, rawName: string) => mapAliasTag(match, slash, rawName),
+    );
+
+/* ---------- 标签剥离 ---------- */
+
+/** 模型特殊控制 token（`<|endoftext|>` 等）：不应出现在气泡正文里 */
+const stripControlTokens = (text: string): string =>
+  text
+    // <|start|>assistant 这类「起始 token + 角色名」整段去掉，否则会残留 assistant 一词
+    .replace(/<\|start\|>\s*(?:assistant|user|system|tool)\b/gi, "")
+    .replace(/<\|[^<>\n]{1,48}\|>/g, "");
+
+/**
+ * 剥离标准 `<thinking>` / `<tool_calls>` 块，顺序即容错策略：
+ *   0. 先把别名标签归一化，并去掉 `<|...|>` 控制 token；
+ *   1. 再删完整块；
  *   2. 再删从开标签到结尾的未闭合片段（被输出上限截断时）；
  *   3. 最后删孤立的闭合标签（漏写开标签时会剩下）。
- * 只认标准标签；别名请先用 parse.ts 的 normalizeAiTags 归一化。
  */
 export const stripTaggedBlocks = (text: string): string =>
-  text
+  stripControlTokens(normalizeAiTags(text))
     .replace(/<thinking>[\s\S]*?<\/thinking>/g, "")
     .replace(/<tool_calls>[\s\S]*?<\/tool_calls>/g, "")
     .replace(/<thinking>[\s\S]*/g, "")

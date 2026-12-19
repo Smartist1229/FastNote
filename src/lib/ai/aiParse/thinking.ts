@@ -4,6 +4,11 @@
  * 输出由 AIChatPanel 决定是否丢弃当前这版回复重新请求。纯函数，无副作用。
  */
 
+/**
+ * 文字与解析模块共用别名归一化，避免这里只认 `<thinking>` 而漏掉别家的 `<reasoning>`。
+ */
+import { normalizeAiTags } from "./text";
+
 /** 去掉所有空白后按字符数计（中文一字算一个），阈值通常取 aiSettings.minThinkingLen */
 export const isThinkingDeepEnough = (thinking: string, minLen: number): boolean =>
   thinking.replace(/\s/g, "").length >= minLen;
@@ -36,4 +41,4 @@ export const shouldRetryForShallowThinking = (params: {
  * 返回 false 时调用方会先按住正文不显示：模型可能先抢答一整段再补思考，
  * 那段内容随后会被覆盖或重来，提前显示就是「闪一下又消失」。
  */
-export const streamStartsWithThinking = (text: string): boolean => /^\s*<thinking>/.test(text);
+export const streamStartsWithThinking = (text: string): boolean => /^\s*<thinking>/.test(normalizeAiTags(text));

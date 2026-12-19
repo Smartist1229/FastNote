@@ -6,6 +6,7 @@
  */
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { Note } from "@/interface/note/note";
+import { toNoteListEntry } from "@/lib/note/listEntry";
 import { useI18n } from "@/i18n";
 import { useToast } from "@/components/common/Toast";
 
@@ -41,7 +42,7 @@ export function useAiNoteActions({
     const updatedNote = { ...current, content: nextContent, updated_at: new Date().toISOString() };
     setSelectedNote(updatedNote);
     selectedNoteRef.current = updatedNote;
-    setNotes((prev) => prev.map((note) => (note.id === current.id ? updatedNote : note)));
+    setNotes((prev) => prev.map((note) => (note.id === current.id ? toNoteListEntry(updatedNote) : note)));
     const saved = await handleSaveNote(current.id, current.title, nextContent, current.category_id);
     if (!saved) showToast(t("保存失败"), "error");
   };
