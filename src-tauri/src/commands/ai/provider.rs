@@ -1,6 +1,6 @@
 use super::*;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_ai_provider(
     name: String,
     provider_type: String,
@@ -60,7 +60,7 @@ pub fn create_ai_provider(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_ai_providers(state: State<AppState>) -> Result<Vec<AiProvider>, String> {
     let conn = state.conn.lock().unwrap();
     let mut stmt = conn
@@ -103,7 +103,7 @@ pub fn get_ai_providers(state: State<AppState>) -> Result<Vec<AiProvider>, Strin
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_ai_provider(provider: AiProvider, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     let now = Local::now().to_rfc3339();
@@ -149,7 +149,7 @@ pub fn update_ai_provider(provider: AiProvider, state: State<AppState>) -> Resul
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_ai_provider(id: i64, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     conn.execute("DELETE FROM ai_providers WHERE id = ?1", params![id])

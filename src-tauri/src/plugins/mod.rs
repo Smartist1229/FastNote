@@ -564,7 +564,7 @@ fn window_label_belongs_to(label: &str, dir_name: &str) -> bool {
 /* ---------------- 插件私有表：扩展操作 ---------------- */
 
 /// 统计行数（不把数据拉回前端）
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plugin_db_count(
     state: State<'_, AppState>,
     dir_name: String,
@@ -580,7 +580,7 @@ pub fn plugin_db_count(
 }
 
 /// 加一列（迁移）：已存在时返回 false
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plugin_db_add_column(
     state: State<'_, AppState>,
     dir_name: String,
@@ -596,7 +596,7 @@ pub fn plugin_db_add_column(
 }
 
 /// 建索引（幂等）
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plugin_db_create_index(
     state: State<'_, AppState>,
     dir_name: String,
@@ -622,7 +622,7 @@ pub fn plugin_db_create_index(
 
 /// 列出某个插件建过的全部表（不看它是否还有 db.read_write 权限）。
 /// 宿主在卸载时用它问「要不要一起删」——老版本插件留下的表也得能列出来。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn plugin_db_list_all_tables(
     state: State<'_, AppState>,
     dir_name: String,

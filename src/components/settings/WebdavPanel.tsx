@@ -260,12 +260,25 @@ export const WebdavPanel: React.FC<WebdavPanelProps> = ({
   }, [refreshStatus, refreshLocal]);
 
   /** 草稿提交：文件夹留空回落到默认 FastNote，避免把备份写到根目录 */
-  const commitText = (field: "server" | "username" | "folder", raw: string) => {
+  const commitText = async (field: "server" | "username" | "folder", raw: string) => {
     const value = raw.trim();
     if (field === "folder") {
       onAppSettingChange("webdav", field, value || DEFAULT_WEBDAV_SETTINGS.folder);
       if (!value) setFolder(DEFAULT_WEBDAV_SETTINGS.folder);
       return;
+    }
+    if (field === "server" && /^http:\/\//i.test(value)) {
+      const ok = await confirm({
+        title: t("使用不安全的 HTTP 连接？"),
+        message: t("当前地址使用 HTTP，WebDAV 账号与密码会明文传输。建议改用 HTTPS，确定仍要保存吗？"),
+        confirmText: t("仍然使用"),
+        cancelText: t("取消"),
+        danger: true,
+      });
+      if (!ok) {
+        setServer(settings.server);
+        return;
+      }
     }
     onAppSettingChange("webdav", field, value);
   };
@@ -532,11 +545,16 @@ export const WebdavPanel: React.FC<WebdavPanelProps> = ({
               type="url"
               value={server}
               onChange={(e) => setServer(e.target.value)}
-              onBlur={() => commitText("server", server)}
+              onBlur={() => void commitText("server", server)}
               placeholder="https://dav.example.com/remote.php/dav/files/user/"
               spellCheck={false}
               className="w-full px-2 py-1.5 text-xs input-modern"
             />
+            {/^http:\/\//i.test(server.trim()) && (
+              <span className="mt-1 block text-[10px] leading-relaxed text-warning-deep">
+                {t("HTTP 会明文传输账号与密码，建议改用 HTTPS。")}
+              </span>
+            )}
           </label>
 
           <div className="grid grid-cols-2 gap-2">
@@ -546,7 +564,7 @@ export const WebdavPanel: React.FC<WebdavPanelProps> = ({
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                onBlur={() => commitText("username", username)}
+                onBlur={() => void commitText("username", username)}
                 autoComplete="username"
                 spellCheck={false}
                 className="w-full px-2 py-1.5 text-xs input-modern"
@@ -595,7 +613,7 @@ export const WebdavPanel: React.FC<WebdavPanelProps> = ({
               type="text"
               value={folder}
               onChange={(e) => setFolder(e.target.value)}
-              onBlur={() => commitText("folder", folder)}
+              onBlur={() => void commitText("folder", folder)}
               placeholder={DEFAULT_WEBDAV_SETTINGS.folder}
               spellCheck={false}
               className="w-full px-2 py-1.5 text-xs input-modern"

@@ -7,7 +7,7 @@ use crate::AppState;
 use crate::semantic;
 use crate::encryption;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_category(
     name: String,
     ai_access: Option<i64>,
@@ -47,7 +47,7 @@ pub fn create_category(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_categories(state: State<AppState>) -> Result<Vec<Category>, String> {
     let conn = state.conn.lock().unwrap();
 
@@ -86,7 +86,7 @@ pub fn get_categories(state: State<AppState>) -> Result<Vec<Category>, String> {
     Ok(result)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_category(id: String, name: String, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
 
@@ -202,7 +202,7 @@ pub fn delete_category(
 /// 设置分组的 AI 访问档位（0=禁止 / 1=只读 / 2=完全）。
 /// 分组的档位是组内笔记的上限，但不改写笔记自身字段——
 /// 重新放开分组后，之前单独收紧过的笔记仍然保持自己的档位。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_category_ai_access(id: String, level: i64, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     let changed = conn

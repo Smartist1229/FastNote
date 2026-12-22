@@ -687,7 +687,7 @@ pub fn get_note_history(note_id: String, state: State<AppState>) -> Result<Vec<N
 }
 
 /// 删除单条历史版本（只动历史表，不碰笔记本身）
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_note_history_entry(entry_id: i64, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     conn.execute(
@@ -699,7 +699,7 @@ pub fn delete_note_history_entry(entry_id: i64, state: State<AppState>) -> Resul
 }
 
 /// 清空某篇笔记的全部历史版本
-#[tauri::command]
+#[tauri::command(async)]
 pub fn clear_note_history(note_id: String, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     purge_note_history(&conn, &note_id)
@@ -779,7 +779,7 @@ pub fn snapshot_note_session(
 }
 
 /// 固定 / 取消固定一条历史版本。固定版本不会被自动清理，只能手动删除。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_note_history_pinned(
     entry_id: i64,
     pinned: bool,

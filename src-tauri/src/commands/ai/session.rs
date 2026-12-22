@@ -1,6 +1,6 @@
 use super::*;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn create_chat_session(
     title: String,
     provider_id: i64,
@@ -24,7 +24,7 @@ pub fn create_chat_session(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_chat_sessions(state: State<AppState>) -> Result<Vec<AiChatSession>, String> {
     let conn = state.conn.lock().unwrap();
     let mut stmt = conn.prepare(
@@ -97,7 +97,7 @@ pub fn save_chat_message(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_chat_session_title(
     session_id: i64,
     title: String,
@@ -112,7 +112,7 @@ pub fn update_chat_session_title(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_chat_session(session_id: i64, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     conn.execute(

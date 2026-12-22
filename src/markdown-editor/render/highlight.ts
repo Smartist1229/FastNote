@@ -11,14 +11,14 @@
  */
 
 /** highlight.js 实例类型（type-only，不产生运行时依赖） */
-type Hljs = typeof import("highlight.js").default;
+type Hljs = typeof import("highlight.js/lib/common").default;
 
 let highlighter: Promise<Hljs | null> | null = null;
 
 /** 懒加载 highlight.js；失败返回 null */
 export const loadHighlighter = (): Promise<Hljs | null> => {
   if (!highlighter) {
-    highlighter = import("highlight.js")
+    highlighter = import("highlight.js/lib/common")
       .then((mod) => mod.default)
       .catch(() => null);
   }

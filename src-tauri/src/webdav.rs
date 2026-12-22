@@ -14,9 +14,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
+use futures_util::StreamExt;
 use reqwest::{Client, Method, StatusCode};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
+use tokio::io::AsyncWriteExt;
 
 use crate::{AppState, BackupSummary};
 
@@ -683,6 +685,28 @@ pub async fn webdav_list_remote(app: AppHandle) -> Result<Vec<RemoteBackupFile>,
     list_remote(&client, &cfg).await
 }
 
+/// 把响应体流式写入目标文件：大备份不整包进内存
+async fn stream_response_to_file(
+    response: reqwest::Response,
+    target: &Path,
+    action: &str,
+) -> Result<(), String> {
+    let mut file = tokio::fs::File::create(target)
+        .await
+        .map_err(|e| format!("创建临时文件失败：{e}"))?;
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| net_error(action, &e))?;
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("写入临时文件失败：{e}"))?;
+    }
+    file.flush()
+        .await
+        .map_err(|e| format!("写入临时文件失败：{e}"))?;
+    Ok(())
+}
+
 /// 从云端下载指定备份并合并恢复。
 ///
 /// 注意：界面已不再直接调这条命令（统一走恢复向导：先取回本地 → 预检 → 勾选 → 合并），
@@ -704,19 +728,15 @@ pub async fn webdav_restore_remote(app: AppHandle, name: String) -> Result<Backu
         if !response.status().is_success() {
             return Err(status_error("下载云端备份", response.status()));
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| net_error("下载云端备份", &e))?;
-
         let temp = std::env::temp_dir().join(format!(
             "fastnote-restore-{}-{}.gz",
             std::process::id(),
             Local::now().format("%Y%m%d-%H%M%S")
         ));
-        tokio::fs::write(&temp, &bytes)
-            .await
-            .map_err(|e| format!("写入临时文件失败：{e}"))?;
+        if let Err(error) = stream_response_to_file(response, &temp, "下载云端备份").await {
+            let _ = tokio::fs::remove_file(&temp).await;
+            return Err(error);
+        }
         let outcome = crate::backup_restore_merge_for_webdav(app.clone(), app.state::<AppState>(), temp.to_string_lossy().to_string());
         let _ = tokio::fs::remove_file(&temp).await;
         if let Err(error) = &outcome {
@@ -879,13 +899,11 @@ pub async fn webdav_save_copy(
             if !response.status().is_success() {
                 return Err(status_error("下载云端备份", response.status()));
             }
-            let bytes = response
-                .bytes()
-                .await
-                .map_err(|e| net_error("下载云端备份", &e))?;
-            tokio::fs::write(&target, &bytes)
-                .await
-                .map_err(|e| format!("写入副本失败：{e}"))
+            if let Err(error) = stream_response_to_file(response, &target, "下载云端备份").await {
+                let _ = tokio::fs::remove_file(&target).await;
+                return Err(error);
+            }
+            Ok(())
         }
         .await;
         end(&state.webdav);

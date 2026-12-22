@@ -95,7 +95,7 @@ pub(crate) fn normalize_source(source: Option<String>) -> String {
 }
 
 /** 全部标签 + 每篇用了多少：给属性窗的候选、AI 查标签用 */
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_tags(state: State<AppState>) -> Result<Vec<Tag>, String> {
     let conn = state.conn.lock().unwrap();
     let mut stmt = conn
@@ -126,7 +126,7 @@ pub fn list_tags(state: State<AppState>) -> Result<Vec<Tag>, String> {
 }
 
 /** 某篇笔记的标签列表 */
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_note_tags(note_id: String, state: State<AppState>) -> Result<Vec<Tag>, String> {
     let conn = state.conn.lock().unwrap();
     if encryption::note_enc_mode(&conn, &note_id)? != 0 {
@@ -150,7 +150,7 @@ pub(crate) fn reject_encrypted_tags(conn: &Connection, note_id: &str) -> Result<
  * 一律返回完整列表是有意的：UI 与 AI 都不用再发一次 GET，
  * 也就不会出现"加成功了但列表没刷新"这种假失败。
  */
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_note_tags(
     note_id: String,
     names: Vec<String>,
@@ -184,7 +184,7 @@ pub fn add_note_tags(
  * `source` 传了就只摘那一种来源 —— AI 工具固定传 "ai"，于是 AI 删不到用户手打的标签；
  * 不传则不限来源（属性窗侧的兜底由 UI 负责：按钮本来就只出现在用户标签上）。
  */
-#[tauri::command]
+#[tauri::command(async)]
 pub fn remove_note_tags(
     note_id: String,
     names: Vec<String>,
@@ -227,7 +227,7 @@ pub fn remove_note_tags(
  * 整体替换笔记在某个来源下的标签：`source="ai"` 时只改 AI 那一批，用户手打的不受影响。
  * AI 打标签是"重新看一遍这篇笔记"的结果，用整体替换而不是逐条增删，避免出现重复思考两轮的残留。
  */
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_note_tags(
     note_id: String,
     names: Vec<String>,
@@ -261,7 +261,7 @@ pub fn set_note_tags(
 }
 
 /// 全局改名：标签在所有笔记上的关联一并跟着走（改的是"这个词"，不是某篇的关联）。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn rename_tag(id: i64, name: String, state: State<AppState>) -> Result<Vec<Tag>, String> {
     let name = name.trim().to_string();
     if name.is_empty() {
@@ -301,7 +301,7 @@ pub fn rename_tag(id: i64, name: String, state: State<AppState>) -> Result<Vec<T
 
 /// 删标签（连带它在所有笔记上的关联）。`source` 传了就只删那一种来源 additions 的标签，
 /// 用来保证 AI 删不到用户自己打的标签。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_tag(id: i64, source: Option<String>, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     let owned: bool = match source.clone() {

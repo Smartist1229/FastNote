@@ -31,13 +31,6 @@ export const exportBackup = async (
   return await invoke<BackupSummary>('export_backup', { path, includeApiKeys, includeWebdav });
 };
 
-/**
- * 用 JSON 备份覆盖当前数据（import_backup），返回恢复后的统计。
- * 备份带明文 Key 时会重新加密入库；未带 Key 的同机恢复会按「名称+类型+地址」接回原 Key。
- */
-export const importBackup = async (path: string): Promise<BackupSummary> => {
-  return await invoke<BackupSummary>('import_backup', { path });
-};
 
 /**
  * 导出为 SQLite 数据库快照（export_sqlite_backup）。
@@ -59,13 +52,6 @@ export const exportSqliteBackup = async (
   });
 };
 
-/**
- * 用 SQLite 快照覆盖当前数据（import_sqlite_backup）。
- * 快照必须带 FastNote 备份标记；无 Key 或解不开时会沿用本机同名服务商的 Key。
- */
-export const importSqliteBackup = async (path: string): Promise<BackupSummary> => {
-  return await invoke<BackupSummary>('import_sqlite_backup', { path });
-};
 
 /**
  * 导出加密备份容器（export_encrypted_backup）。

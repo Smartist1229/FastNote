@@ -8,7 +8,7 @@ use crate::AppState;
  * 因此升级/新增设置项都不需要迁移脚本。
  */
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_app_settings(
     state: State<AppState>,
 ) -> Result<std::collections::HashMap<String, String>, String> {
@@ -30,7 +30,7 @@ pub fn get_app_settings(
     Ok(map)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_app_setting(key: String, value: String, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     conn.execute(
@@ -42,7 +42,7 @@ pub fn set_app_setting(key: String, value: String, state: State<AppState>) -> Re
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn delete_app_setting(key: String, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])

@@ -13,6 +13,7 @@ import { logFrontend } from "@/api/system/system";
 import { applyTheme, readCachedTheme } from "@/lib/theme/theme";
 import { setResolvedThemeMode } from "@/lib/theme/themeRuntime";
 import { DEFAULT_THEME_SETTINGS } from "@/config/theme/themes";
+import { openExternalLink } from "@/lib/app/externalLink";
 
 /**
  * 全局禁用「原生组合键」：WebView2 会把这些键交给宿主浏览器处理，
@@ -139,9 +140,7 @@ const interceptExternalAnchor = (e: MouseEvent) => {
   if (!href || href.startsWith("#")) return;
   e.preventDefault();
   if (e.type === "click") {
-    void import("@/lib/app/externalLink")
-      .then(({ openExternalLink }) => openExternalLink(href))
-      .catch(() => undefined);
+    void openExternalLink(href).catch(() => undefined);
   }
 };
 window.addEventListener("click", interceptExternalAnchor);

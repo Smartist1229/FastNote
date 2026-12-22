@@ -1,10 +1,30 @@
 use serde_json::Value;
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use super::manifest::{validate_i18n_files_exist, validate_manifest, PluginManifest};
 use super::scheme::plugin_icon_url_in;
 use super::storage::{filtered_config, load_stored_config, write_config_file, MANIFEST_NAME};
+
+/* ---------------- 插件包（zip）读取与解压 ---------------- */
+
+/// 插件包解压上限：防 zip 炸弹把磁盘 / 内存写爆
+const MAX_PACKAGE_ENTRIES: usize = 2000;
+const MAX_PACKAGE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_PACKAGE_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+
+/// 解压限制（单测用小值验证，生产用默认常量）
+struct ExtractLimits {
+    max_entries: usize,
+    max_file: u64,
+    max_total: u64,
+}
+
+const EXTRACT_LIMITS: ExtractLimits = ExtractLimits {
+    max_entries: MAX_PACKAGE_ENTRIES,
+    max_file: MAX_PACKAGE_FILE_BYTES,
+    max_total: MAX_PACKAGE_TOTAL_BYTES,
+};
 
 /* ---------------- 插件包（zip）读取与解压 ---------------- */
 
@@ -83,6 +103,23 @@ fn extract_plugin(
     prefix: &str,
     target: &Path,
 ) -> Result<(), String> {
+    extract_plugin_with_limits(archive, prefix, target, &EXTRACT_LIMITS)
+}
+
+fn extract_plugin_with_limits(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    prefix: &str,
+    target: &Path,
+    limits: &ExtractLimits,
+) -> Result<(), String> {
+    if archive.len() > limits.max_entries {
+        return Err(format!(
+            "插件包条目过多：{}（上限 {}）",
+            archive.len(),
+            limits.max_entries
+        ));
+    }
+    let mut total_bytes: u64 = 0;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|e| format!("解压失败：{e}"))?;
         // zip 9 的 name() 带 Result（非 UTF-8 名按编码规则解码），这里取成完整字符串
@@ -100,6 +137,10 @@ fn extract_plugin(
         if rel.is_empty() {
             continue; // 顶层文件夹自身的目录条目
         }
+        // 拒绝符号链接条目：解压只应产生普通文件和目录
+        if entry.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
+            return Err(format!("插件包含不支持的符号链接条目：{name}"));
+        }
         // 防目录穿越：解压目标必须始终落在插件目录内
         let rel_path = Path::new(rel);
         let unsafe_path = rel_path.is_absolute()
@@ -116,12 +157,44 @@ fn extract_plugin(
         if entry.is_dir() {
             std::fs::create_dir_all(&dest).map_err(|e| format!("创建插件目录失败：{e}"))?;
         } else {
+            if entry.size() > limits.max_file {
+                return Err(format!(
+                    "插件文件过大：{name}（上限 {} 字节）",
+                    limits.max_file
+                ));
+            }
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| format!("创建插件目录失败：{e}"))?;
             }
             let mut out =
                 std::fs::File::create(&dest).map_err(|e| format!("写入插件文件失败：{e}"))?;
-            std::io::copy(&mut entry, &mut out).map_err(|e| format!("写入插件文件失败：{e}"))?;
+            // 按实际解压字节计数，不能只信 zip 头里声明的 size
+            let mut written: u64 = 0;
+            let mut buf = [0u8; 64 * 1024];
+            loop {
+                let read = entry
+                    .read(&mut buf)
+                    .map_err(|e| format!("解压失败：{e}"))?;
+                if read == 0 {
+                    break;
+                }
+                written += read as u64;
+                total_bytes += read as u64;
+                if written > limits.max_file {
+                    return Err(format!(
+                        "插件文件过大：{name}（上限 {} 字节）",
+                        limits.max_file
+                    ));
+                }
+                if total_bytes > limits.max_total {
+                    return Err(format!(
+                        "插件包解压后体积过大（上限 {} 字节）",
+                        limits.max_total
+                    ));
+                }
+                out.write_all(&buf[..read])
+                    .map_err(|e| format!("写入插件文件失败：{e}"))?;
+            }
         }
     }
     Ok(())
@@ -276,7 +349,6 @@ mod tests {
     use crate::plugins::storage::CONFIG_NAME;
     use crate::plugins::storage::write_config_in;
     use crate::plugins::test_support::{demo_schema, manifest_with_config, temp_root};
-    use std::io::Write as _;
     use zip::write::SimpleFileOptions;
 
     #[test]
@@ -365,6 +437,67 @@ mod tests {
         format!(
             r#"{{"id":"{id}","name":"示例插件","version":"{version}","author":"{author}","entry":"main.js"}}"#
         )
+    }
+
+    #[test]
+    fn extract_rejects_oversized_or_too_many_entries() {
+        let root = temp_root("zip-limits");
+        let zip = write_zip(
+            &root,
+            "big.zip",
+            &[("plugin.json", "{}"), ("main.js", "12345")],
+        );
+        let open = |path: &str| {
+            zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap()
+        };
+        let target = root.join("out");
+
+        let mut archive = open(&zip);
+        let err = extract_plugin_with_limits(
+            &mut archive,
+            "",
+            &target,
+            &ExtractLimits {
+                max_entries: 10,
+                max_file: 4,
+                max_total: 100,
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("插件文件过大"), "{err}");
+
+        let mut archive = open(&zip);
+        let err = extract_plugin_with_limits(
+            &mut archive,
+            "",
+            &target,
+            &ExtractLimits {
+                max_entries: 1,
+                max_file: 100,
+                max_total: 100,
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("条目过多"), "{err}");
+
+        let zip2 = write_zip(
+            &root,
+            "two.zip",
+            &[("a.js", "1234"), ("b.js", "5678")],
+        );
+        let mut archive = open(&zip2);
+        let err = extract_plugin_with_limits(
+            &mut archive,
+            "",
+            &target,
+            &ExtractLimits {
+                max_entries: 10,
+                max_file: 10,
+                max_total: 6,
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("体积过大"), "{err}");
     }
 
     #[test]

@@ -710,20 +710,17 @@ pub fn run() {
                     if let Some(monitor) = target_monitor {
                         let monitor_pos = monitor.position();
                         let monitor_size = monitor.size();
+                        let window_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(1200, 750));
 
-                        let window_width = 1200.0;
-                        let window_height = 800.0;
+                        // 显示器与窗口尺寸都是物理像素，按物理坐标居中，避免缩放屏上偏移
+                        let center_x = monitor_pos.x
+                            + (monitor_size.width as i32 - window_size.width as i32) / 2;
+                        let center_y = monitor_pos.y
+                            + (monitor_size.height as i32 - window_size.height as i32) / 2;
 
-                        let center_x = monitor_pos.x as f64 + (monitor_size.width as f64 / 2.0)
-                            - (window_width / 2.0);
-                        let center_y = monitor_pos.y as f64 + (monitor_size.height as f64 / 2.0)
-                            - (window_height / 2.0);
-
-                        let _ =
-                            window.set_position(tauri::Position::Logical(tauri::LogicalPosition {
-                                x: center_x,
-                                y: center_y,
-                            }));
+                        let _ = window.set_position(tauri::Position::Physical(
+                            tauri::PhysicalPosition::new(center_x, center_y),
+                        ));
                     }
                 }
             }

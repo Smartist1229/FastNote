@@ -25,11 +25,11 @@
 //! `http://fastnote-asset.localhost/...`，与插件协议同一套平台差异），
 //! 只服务 attachments 根目录内、文件名严格符合内容寻址规则的文件，不做任意文件读取。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::http::{Request, Response};
@@ -231,7 +231,7 @@ pub fn save_attachment(
 
 /// 批量查元数据：预览要按宽高提前占位，避免图片解码完把行高撑开。
 /// 非附件路径（远程链接、不认识的相对路径）返回 None，前端回落默认占位。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_attachment_meta(
     state: State<AppState>,
     paths: Vec<String>,
@@ -239,39 +239,64 @@ pub fn get_attachment_meta(
     if paths.is_empty() {
         return Ok(Vec::new());
     }
+    let mut hashes: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for path in &paths {
+        if let Some((hash, _)) = parse_rel_path(path) {
+            if seen.insert(hash.clone()) {
+                hashes.push(hash);
+            }
+        }
+    }
+    if hashes.is_empty() {
+        return Ok(vec![None; paths.len()]);
+    }
     let conn = state
         .conn
         .lock()
         .map_err(|_| "数据库被占用，请稍后重试".to_string())?;
-    let mut out = Vec::with_capacity(paths.len());
-    for path in &paths {
-        let meta = match parse_rel_path(path) {
-            Some((hash, ext)) => conn
-                .query_row(
-                    "SELECT hash, mime, bytes, width, height FROM attachments WHERE hash = ?1",
-                    params![hash],
-                    |row| {
-                        Ok(AttachmentMeta {
-                            hash: row.get(0)?,
-                            path: path.clone(),
-                            mime: row.get(1)?,
-                            bytes: row.get(2)?,
-                            width: row.get(3)?,
-                            height: row.get(4)?,
-                        })
-                    },
-                )
-                .optional()
-                .map_err(|e| format!("读取图片信息失败：{e}"))?
-                .or_else(|| {
-                    // 文件在、元数据丢了（手工拷过数据目录）：仍返回路径，宽度留 0 由前端兜底
-                    let _ = ext;
-                    None
-                }),
-            None => None,
-        };
-        out.push(meta);
+    // 一次批量查询代替按路径逐条 query_row；分批避开 SQLite 变量个数上限
+    let mut metas: HashMap<String, (String, i64, i64, i64)> = HashMap::new();
+    for chunk in hashes.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT hash, mime, bytes, width, height FROM attachments WHERE hash IN ({placeholders})"
+        );
+        let mut stmt = conn
+            .prepare(&sql)
+            .map_err(|e| format!("读取图片信息失败：{e}"))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(|e| format!("读取图片信息失败：{e}"))?;
+        for row in rows {
+            let (hash, mime, bytes, width, height) =
+                row.map_err(|e| format!("读取图片信息失败：{e}"))?;
+            metas.insert(hash, (mime, bytes, width, height));
+        }
     }
+    let out = paths
+        .iter()
+        .map(|path| {
+            let (hash, _) = parse_rel_path(path)?;
+            let (mime, bytes, width, height) = metas.get(&hash)?;
+            Some(AttachmentMeta {
+                hash,
+                path: path.clone(),
+                mime: mime.clone(),
+                bytes: *bytes,
+                width: *width,
+                height: *height,
+            })
+        })
+        .collect();
     Ok(out)
 }
 

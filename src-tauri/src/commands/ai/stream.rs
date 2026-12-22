@@ -1,8 +1,11 @@
 use super::*;
 
 #[tauri::command]
-pub async fn fetch_ai_models(provider: AiProvider) -> Result<Vec<String>, String> {
-    let client = reqwest::Client::new();
+pub async fn fetch_ai_models(
+    provider: AiProvider,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let client = state.ai.client.clone();
     let provider_type = provider.provider_type.as_str();
 
     let response = match provider_type {

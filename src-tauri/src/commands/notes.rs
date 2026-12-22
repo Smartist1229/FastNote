@@ -422,7 +422,7 @@ pub fn update_note(
 /// 设置单篇笔记的 AI 访问档位（0=禁止 / 1=只读 / 2=完全）。
 /// 只写标志位：真正的拦截在前端工具链（读、写、检索、选择都会先过这一关），
 /// 所以这里不做级联，也不改动 content。
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_note_ai_access(id: String, level: i64, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
     let changed = conn
@@ -437,7 +437,7 @@ pub fn set_note_ai_access(id: String, level: i64, state: State<AppState>) -> Res
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pin_note(id: String, pinned: bool, state: State<AppState>) -> Result<(), String> {
     let conn = state.conn.lock().unwrap();
 
