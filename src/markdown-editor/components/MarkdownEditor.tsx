@@ -22,6 +22,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import "../styles.css";
 import { resolveEditorShortcutMap } from "../shortcuts";
@@ -766,8 +767,12 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
   });
   const [searchFocusToken, setSearchFocusToken] = useState(0);
   const [matchIndex, setMatchIndex] = useState(0);
+  /** 每次需要把视口跳到当前命中时自增（正文编辑导致的命中重算**不**递增） */
+  const [searchRevealTick, setSearchRevealTick] = useState(0);
   /** 下一次命中重算后是否要替用户选中该命中（按钮 / 快捷键触发时才选） */
   const selectOnRevealRef = useRef(false);
+  /** 下一次命中重算后是否要滚过去（替换类操作置位；普通输入不置位） */
+  const pendingRevealRef = useRef(false);
   /** 快捷键定义在查找逻辑之前，用 ref 转发，避免声明顺序问题 */
   const goNextRef = useRef<() => void>(() => {});
   const goPrevRef = useRef<() => void>(() => {});
@@ -1637,17 +1642,48 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
     [scrollToLine],
   );
 
-  // 命中集合变了（改查询词 / 改文本）→ 把当前命中挪到光标最近的那个
-  useEffect(() => {
-    if (!searchOpen || !matches.length) return;
-    const index = nextMatchIndex(matches, selectionRef.current.start, true);
-    if (index >= 0) setMatchIndex(index);
-  }, [matches, searchOpen]);
+  /**
+   * 查找条件指纹：只有它变了（打开 / 改查询词 / 切选项）才重新定位当前命中。
+   *
+   * 不能拿 `matches` 当触发源：正文每敲一个字 `matches` 就是新数组，那样每次输入都会
+   * 把视口拽回当前命中——搜索框没关时根本没法编辑。
+   */
+  const searchKey = useMemo(
+    () =>
+      searchOpen && searchQuery
+        ? `${searchQuery}\u0000${searchOptions.caseSensitive ? 1 : 0}${searchOptions.regex ? 1 : 0}`
+        : "",
+    [searchOpen, searchOptions.caseSensitive, searchOptions.regex, searchQuery],
+  );
+  const prevSearchKeyRef = useRef("");
 
-  // 当前命中变了 → 滚动过去；按钮 / 快捷键触发时顺带选中
+  // 查找条件变了，或搜索内替换置位了 pendingReveal → 把当前命中挪到光标最近的那个
   useEffect(() => {
-    if (!searchOpen || !matches.length) return;
-    const index = clampIndex(matchIndex, matches);
+    const conditionChanged = prevSearchKeyRef.current !== searchKey;
+    prevSearchKeyRef.current = searchKey;
+    if (!matches.length) {
+      // 没有命中时把待定位标记清掉：否则之后随手输入冒出第一个命中会被突然拽走
+      pendingRevealRef.current = false;
+      return;
+    }
+    if (!conditionChanged && !pendingRevealRef.current) {
+      // 正文编辑导致的重算：只让高亮下标保持在范围内，绝不移动视口
+      if (matchIndexRef.current >= matches.length) setMatchIndex(matches.length - 1);
+      return;
+    }
+    pendingRevealRef.current = false;
+    const index = nextMatchIndex(matches, selectionRef.current.start, true);
+    if (index < 0) return;
+    setMatchIndex(index);
+    setSearchRevealTick((tick) => tick + 1);
+  }, [matches, searchKey]);
+
+  // 收到定位请求 → 滚动过去；按钮 / 快捷键触发时顺带选中
+  useEffect(() => {
+    if (!searchOpen || searchRevealTick === 0) return;
+    const list = matchesRef.current;
+    if (!list.length) return;
+    const index = clampIndex(matchIndexRef.current, list);
     if (index < 0) return;
     /*
      * 落选区只写 DOM，不给编辑区抢焦点（`setSelection` 的 focus 传 false）。
@@ -1657,29 +1693,24 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
     const doc = rootRef.current?.ownerDocument;
     const before = doc?.activeElement as HTMLElement | null;
     const fromSearchBox = Boolean(before?.closest?.(".mde-search"));
-    revealMatch(matches[index], selectOnRevealRef.current);
+    revealMatch(list[index], selectOnRevealRef.current);
     selectOnRevealRef.current = false;
     if (fromSearchBox && doc?.activeElement !== before && before?.isConnected) {
       before.focus({ preventScroll: true });
     }
-  }, [clampIndex, matchIndex, matches, revealMatch, searchOpen]);
+  }, [clampIndex, revealMatch, searchOpen, searchRevealTick]);
 
-  /** goToMatch 里要回调 revealMatch，用 ref 转发避免声明顺序与依赖抖动 */
-  const revealMatchRef = useRef<((match: SearchMatch, select: boolean) => void) | null>(null);
-  revealMatchRef.current = revealMatch;
-
-  const goToMatch = useCallback((index: number, select: boolean) => {
-    const list = matchesRef.current;
-    if (!list.length || index < 0) return;
-    selectOnRevealRef.current = select;
-    if (index === matchIndexRef.current) {
-      // 只有一个命中时下标不变，effect 不会触发，这里直接定位一次
-      const current = list[clampIndex(index, list)];
-      if (current) revealMatchRef.current?.(current, select);
-      return;
-    }
-    setMatchIndex(index);
-  }, [clampIndex]);
+  const goToMatch = useCallback(
+    (index: number, select: boolean) => {
+      const list = matchesRef.current;
+      if (!list.length || index < 0) return;
+      selectOnRevealRef.current = select;
+      setMatchIndex(index);
+      // 即使下标没变（只有一个命中 / 连按同一个方向）也靠 tick 触发一次定位
+      setSearchRevealTick((tick) => tick + 1);
+    },
+    [],
+  );
 
   const goNext = useCallback(() => {
     const list = matchesRef.current;
@@ -1705,7 +1736,11 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
     // 正则模式按捕获组展开 $1 / $& / $<name>（传全文才能拿到真实捕获组）
     const replacement = expandReplacement(text, match, searchQuery, searchReplace, searchOptions);
     const result = replaceMatch(text, match, replacement);
-    selectOnRevealRef.current = true;
+    if (result.text !== text) {
+      // 替换后文本换了：命中要重算并跳到最近的一个（普通输入不置位）
+      selectOnRevealRef.current = true;
+      pendingRevealRef.current = true;
+    }
     commitValue(result.text, result.caret, "search");
   }, [clampIndex, commitValue, readOnly, searchOptions, searchQuery, searchReplace]);
 
@@ -1717,6 +1752,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
     const result = replaceAllMatches(text, list, (match) =>
       expandReplacement(text, match, searchQuery, searchReplace, searchOptions),
     );
+    if (result.text !== text) pendingRevealRef.current = true;
     commitValue(result.text, result.caret, "search");
   }, [commitValue, readOnly, searchOptions, searchQuery, searchReplace]);
 
@@ -1842,6 +1878,35 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
   const stableLinkClick = useCallback<NonNullable<typeof onLinkClick>>(
     (href, event) => linkClickRef.current?.(href, event),
     [],
+  );
+
+  /**
+   * 预览区链接事件委托。
+   *
+   * Markdown 语法生成的链接有自己的 onClick，但 `allowHtml` 放行的原始 HTML 块是
+   * dangerouslySetInnerHTML 直接塞进去的，里面的 `<a>` 不经过 React 链接节点——
+   * 不在这里兜住的话，点击原始 `<a href="https://…">` 会让整个主 WebView 导航走。
+   * 已处理过的合成链接事件（defaultPrevented）直接放行，不重复触发。
+   */
+  const handlePreviewLinkClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (event.defaultPrevented) return;
+      const target = event.target as Element | null;
+      const anchor = target?.closest?.("a");
+      if (!anchor || !previewRef.current?.contains(anchor)) return;
+      const href = anchor.getAttribute("href");
+      if (!href || href.startsWith("#")) return;
+      const verdict = linkClickRef.current?.(href, event);
+      if (verdict === false) {
+        event.preventDefault();
+        return;
+      }
+      if (!linkClickRef.current) {
+        event.preventDefault();
+        window.open(href, config.preview.linkTarget, "noopener,noreferrer");
+      }
+    },
+    [config.preview.linkTarget],
   );
 
   const taskToggleRef = useRef(handleTaskToggle);
@@ -2140,6 +2205,8 @@ export const MarkdownEditor = forwardRef<MarkdownEditorInstance, MarkdownEditorP
               ref={previewRef}
               tabIndex={previewVisible ? -1 : undefined}
               aria-hidden={previewVisible ? undefined : true}
+              onClick={handlePreviewLinkClick}
+              onAuxClick={handlePreviewLinkClick}
             >
               <MarkdownPreview
                 doc={doc}

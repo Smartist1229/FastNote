@@ -46,8 +46,8 @@ pub struct PluginManifest {
     /// 允许联网的主机名白名单（ctx.net.fetch）：按主机名或后缀匹配，空表示不允许联网
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub net_domains: Vec<String>,
-    /// 运行方式：缺省 "inpage"（跑在主页面，能力全开但要信任插件）；
-    /// "sandbox" = 跑在独立源的隐藏 iframe 里，只能通过 RPC 申请能力（安全边界真实）。
+    /// 运行方式：缺省 "sandbox"（独立源隐藏 iframe，能力经 RPC 复核，是真实安全边界）；
+    /// 只有显式写 "inpage" 才跑在主页面（能力全开，必须信任插件）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// 标签，仅用于展示
@@ -295,6 +295,13 @@ pub(super) fn validate_manifest(m: &PluginManifest) -> Result<(), String> {
     for (lang, path) in &m.i18n {
         validate_i18n_resource(lang, path)?;
     }
+    if let Some(runtime) = &m.runtime {
+        if runtime != "inpage" && runtime != "sandbox" {
+            return Err(format!(
+                "plugin.json 的 runtime 只能是 \"inpage\" 或 \"sandbox\"：{runtime}"
+            ));
+        }
+    }
     validate_config_schema(&m.config)?;
     Ok(())
 }
@@ -361,6 +368,18 @@ mod tests {
         let mut m = sample_manifest("good");
         m.style = Some("/abs.css".into());
         assert!(validate_manifest(&m).is_err());
+
+        // runtime 只认两个值：拼错（如 "Sandbox"）不能静默落回 inpage
+        for bad in ["Sandbox", "iframe", "sandbox "] {
+            let mut m = sample_manifest("good");
+            m.runtime = Some(bad.into());
+            assert!(validate_manifest(&m).is_err(), "{bad} 应被拒绝");
+        }
+        for good in ["inpage", "sandbox"] {
+            let mut m = sample_manifest("good");
+            m.runtime = Some(good.into());
+            assert!(validate_manifest(&m).is_ok(), "{good} 应被接受");
+        }
     }
 
     #[test]

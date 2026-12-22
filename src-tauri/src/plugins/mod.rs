@@ -37,6 +37,7 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tauri::webview::PageLoadEvent;
@@ -845,6 +846,9 @@ pub async fn plugin_net_fetch(
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
+        // 禁止自动跟随重定向：主机白名单只校验了初始 URL，跟随 302 会绕过白名单
+        // 访问任意主机（包括内网地址）。3xx 原样返回给插件，由插件自己决定怎么处理。
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("创建请求失败：{e}"))?;
     let mut request = client.request(
@@ -859,15 +863,29 @@ pub async fn plugin_net_fetch(
     }
     let response = request.send().await.map_err(|e| format!("请求失败：{e}"))?;
     let status = response.status().as_u16();
-    let text = response
-        .text()
-        .await
-        .map_err(|e| format!("读取响应失败：{e}"))?;
-    let (text, truncated) = if text.len() > PLUGIN_NET_MAX_BODY {
-        (text.chars().take(PLUGIN_NET_MAX_BODY).collect::<String>(), true)
-    } else {
-        (text, false)
-    };
+    // 流式读取并在上限处停止：不能先下载完整响应再截断，否则大响应会吃光内存
+    let mut stream = response.bytes_stream();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| format!("读取响应失败：{e}"))?;
+        let remaining = PLUGIN_NET_MAX_BODY.saturating_sub(buf.len());
+        if remaining == 0 {
+            // 已经读满上限，再收到任意字节才算「响应被截断」
+            if !chunk.is_empty() {
+                truncated = true;
+                break;
+            }
+            continue;
+        }
+        if chunk.len() > remaining {
+            buf.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&buf).into_owned();
     let _ = app;
     Ok(serde_json::json!({ "status": status, "body": text, "truncated": truncated }))
 }

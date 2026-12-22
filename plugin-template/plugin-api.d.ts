@@ -5,8 +5,8 @@
  * 然后写 `export default { activate(ctx: FastNoteContext) { … } }` 就能拿到补全。
  *
  * 两种运行方式的能力完全一致，区别只在隔离：
- *   - `runtime: "inpage"`（默认）：和宿主同上下文，能直接摸 DOM，但没有安全边界；
- *   - `runtime: "sandbox"`：跑在独立源的 iframe 里，只能走下面的接口。
+ *   - `runtime: "sandbox"`（默认）：跑在独立源的 iframe 里，只能走下面的接口；
+ *   - `runtime: "inpage"`：显式声明才和宿主同上下文，能直接摸 DOM，但没有安全边界。
  * 沙箱模式下 `when` 必须用声明式条件（函数无法跨 iframe 同步求值）。
  */
 

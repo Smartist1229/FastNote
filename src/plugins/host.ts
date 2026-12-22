@@ -563,7 +563,10 @@ export const createPluginContext = (
     },
   },
   notes: {
-    getContent: async (noteId) => (await getNote(noteId)).content,
+    getContent: async (noteId) => {
+      guardRead();
+      return (await getNote(noteId)).content;
+    },
     getCurrent: () => (hasRead ? currentNoteProvider?.() ?? null : null),
     create: async (title, content, categoryId) => {
       guardWrite();
@@ -942,9 +945,10 @@ const activate = async (dirName: string): Promise<void> => {
       // 每次激活递增：入口 URL（含沙箱运行时）都带上它，保证拿到磁盘上的新代码
       entry.activations = (entry.activations ?? 0) + 1;
 
-      if (manifest.runtime === "sandbox") {
-        // 沙箱模式：插件代码跑在独立源的隐藏 iframe 里，拿不到 IPC / 父页面；
+      if (manifest.runtime !== "inpage") {
+        // 缺省与 "sandbox" 都走沙箱：插件代码跑在独立源的隐藏 iframe 里，拿不到 IPC / 父页面；
         // 所有能力走 postMessage RPC，由 sandbox.ts 用上面这份 ctx 复核执行。
+        // 只有显式声明 "inpage" 才在主页面运行（能力全开，必须信任插件）。
         disposeSandbox(dirName);
         const sandbox = await startPluginSandbox({
           dirName,
@@ -1259,7 +1263,7 @@ const readDiagnostics = (dirName: string) => {
     failed: entry?.failed ?? false,
     error: entry?.error ?? "",
     permissions: entry?.permissions ?? [],
-    runtime: installedManifests.get(dirName)?.runtime ?? "inpage",
+    runtime: installedManifests.get(dirName)?.runtime ?? "sandbox",
     shortcuts: pluginShortcutCombos(dirName),
     // 系统级热键注册失败（被别的软件占用）：插件自己拿不到这个信息，诊断面板必须显示
     shortcutFailures: globalShortcutFailures()

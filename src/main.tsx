@@ -124,6 +124,29 @@ document.addEventListener("mousedown", handleScrollbarPointerDown, true);
 document.addEventListener("mouseup", endScrollbarDrag, true);
 window.addEventListener("blur", endScrollbarDrag);
 
+/**
+ * 最后一道锚点兜底：任何没被组件自己 preventDefault 的外部 `<a href>`（插件 HTML 弹窗、
+ * 挂载节点里的链接等）都不能让主 WebView 直接导航走，统一改走外部链接出口。
+ * 必须在冒泡阶段挂：React 委托在 #root 上，组件处理过的链接此时已 defaultPrevented。
+ */
+const interceptExternalAnchor = (e: MouseEvent) => {
+  if (e.defaultPrevented) return;
+  if (e.type === "auxclick" && e.button !== 1) return;
+  const target = e.target;
+  if (!(target instanceof Element)) return;
+  const anchor = target.closest("a");
+  const href = anchor?.getAttribute("href");
+  if (!href || href.startsWith("#")) return;
+  e.preventDefault();
+  if (e.type === "click") {
+    void import("@/lib/app/externalLink")
+      .then(({ openExternalLink }) => openExternalLink(href))
+      .catch(() => undefined);
+  }
+};
+window.addEventListener("click", interceptExternalAnchor);
+window.addEventListener("auxclick", interceptExternalAnchor);
+
 // StrictMode 只在开发期额外跑一遍 effect；ErrorBoundary 兜住渲染期异常
 /*
  * 前端异常也要进日志。没有这一层的话，「白屏 / 点了没反应」这件事在后端日志里

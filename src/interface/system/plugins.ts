@@ -125,8 +125,8 @@ export interface PluginManifest {
   minAppVersion?: string;
   /**
    * 运行方式：
-   *   - "inpage"（默认）：跑在主页面里，能力全开，但插件要自己可信；
-   *   - "sandbox"：跑在独立源的隐藏 iframe 里，只能通过 RPC 申请能力（安全边界真实）。
+   *   - "sandbox"（默认）：跑在独立源的隐藏 iframe 里，只能通过 RPC 申请能力（安全边界真实）；
+   *   - "inpage"：要显式声明才跑在主页面里，能力全开，必须信任该插件。
    */
   runtime?: "inpage" | "sandbox";
   /** 插件 API 版本：插件按哪一版 ctx 契约编写（宿主只接受 <= 自身支持版本） */

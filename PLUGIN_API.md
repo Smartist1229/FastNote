@@ -1150,8 +1150,9 @@ await ctx.tabs.close(noteId);
 
 ### 5.22 沙箱运行时（`"runtime": "sandbox"`）
 
-默认插件跑在主页面里（`inpage`），能力全开但没有安全边界：它能碰宿主 DOM、读宿主 localStorage，
-甚至绕开 `ctx` 直接 `invoke`。想让插件「只能通过接口申请能力」，在 `plugin.json` 里声明：
+默认插件跑在沙箱里（`sandbox`，独立源的隐藏 iframe），能力都要经 RPC 申请并复核；
+只有显式声明 `"runtime": "inpage"` 才跑在主页面里：能力全开但没有安全边界，它能碰宿主 DOM、
+读宿主 localStorage，甚至绕开 `ctx` 直接 `invoke`，只应给完全信任的插件使用。
 
 ```json
 { "runtime": "sandbox" }

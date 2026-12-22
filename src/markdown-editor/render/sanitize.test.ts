@@ -43,6 +43,16 @@ describe("sanitizeHtml", () => {
     expect(unsafe).not.toContain("style");
   });
 
+  it("CSS 转义绕过与覆盖界面的定位属性都会被过滤", () => {
+    const escaped = sanitizeHtml('<span style="background:u\\72l(https://evil.test/x.png)">文字</span>');
+    expect(escaped).not.toMatch(/background-image|url|evil/i);
+    const overlay = sanitizeHtml(
+      '<span style="position: fixed; inset: 0; z-index: 9999; color: red">文字</span>',
+    );
+    expect(overlay).not.toMatch(/position|inset|z-index/i);
+    expect(overlay).toContain("color: red");
+  });
+
   it("保留表格结构属性", () => {
     const html = sanitizeHtml('<table><tr><td colspan="2">单元格</td></tr></table>');
     expect(html).toContain('<td colspan="2">单元格</td>');
